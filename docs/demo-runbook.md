@@ -22,7 +22,7 @@ Short and plain. Use account names only. Never show or read out a password or PI
 - [ ] **Windows Hello is registered** on the **Profile** page for dana, spector, cleo, ana and ben (Profile, Passkey,
       "Register your device passkey"). Hana and Uma have no passkey and need none.
 - [ ] **One private browser window per account**, so the sessions do not mix. Press F5 in every window after a restart.
-- [ ] Passwords on paper, not on screen. If the 7-day rotation has passed, only Profile opens until both are changed.
+- [ ] Passwords on paper, not on screen. The timed (7-day) password change is **off for every account by default**. A person turns it on or off on their own Profile page (needs password and PIN). Only when it is on and the term has passed does just Profile open until both are changed.
 
 ## 2. The 10-minute script (stories A1 and A6)
 
@@ -55,6 +55,11 @@ the correct answer to give if a question comes.
 1. Check the lab window. If it is gone, start it again with the same command:
    `java -jar target\dwarpal-lab.jar --dir lab --port 8443`
    Wait for `Console: https://localhost:8443/`, then press F5 in every browser window.
+   Start it from the repo folder (or set `DWARPAL_DB_CONFIG` to the full path of `db\local.properties` first). Started
+   from any other folder, the lab cannot find the database settings, stops at once and leaves a `console\people.txt`
+   behind. Those passwords belong to a lab that never ran. The passwords that work are always the ones in
+   `console\people.txt` inside the `--dir` folder of the lab that is running. The file
+   `C:\Users\Admin\dwr\demo-jar\start-demo-lab.cmd` starts the saved jar with the right settings and the folder `l5-try\lab`.
 2. A second lab on the same `--dir` refuses to start while the first still runs. If the port is busy, wait or use the
    port `--port 8444` and open that address (the CA is the same, so no new warning).
 3. **Kept across a restart:** certificates, secrets, seed, the directory database (people, roles, grants, approvals),

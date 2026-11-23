@@ -91,7 +91,7 @@ public final class ConsoleAuth {
 
     /** What the Profile page shows about a person's sign-in. */
     public record Standing(Instant passwordChanged, Instant pinChanged, Instant changeBy, boolean due, boolean passkeySet,
-                           int backupCodesLeft, long rotationDays) {
+                           int backupCodesLeft, long rotationDays, boolean rotates) {
     }
 
     private record Pending(String subject, String password, WebAuthn.Challenge challenge, Instant expiresAt, String source) {
@@ -498,16 +498,31 @@ public final class ConsoleAuth {
         return saved;
     }
 
-    /** True when the password or the PIN has lasted its full term: until it changes, the person can do nothing else. */
+    /**
+     * True when the person has the timed change switched on and the password or the PIN has lasted its full term: until it
+     * changes, the person can do nothing else. The switch is off for everyone until they turn it on.
+     */
     public boolean changeDue(String subject) {
         CredentialStore.Entry e = entries.get(subject);
-        return e != null && !clock.instant().isBefore(changeBy(e));
+        return e != null && e.rotates() && !clock.instant().isBefore(changeBy(e));
     }
 
     public Standing standing(String subject) {
         CredentialStore.Entry e = entries.get(subject);
         return new Standing(e.passwordChanged(), e.pinChanged(), changeBy(e), changeDue(subject), !e.passkeyHash().isEmpty(),
-                e.codes().size(), rotation.toDays());
+                e.codes().size(), rotation.toDays(), e.rotates());
+    }
+
+    /**
+     * Switches the timed change of one's own password and PIN on or off. Password and PIN prove who is asking, as for every
+     * change of one's own sign-in. Turning it on counts from the last change, so a password older than the term is due at once.
+     */
+    public Changed setRotation(String subject, String password, String pin, boolean on, String source) {
+        Changed proof = prove(subject, password, pin, source);
+        if (proof.status() != Change.OK) {
+            return proof;
+        }
+        return update(subject, e -> e.rotating(on), false);
     }
 
     /** True once a person has chosen their own password or PIN, so the printed first ones mean nothing. */

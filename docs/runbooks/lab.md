@@ -56,7 +56,7 @@ Options, all optional:
 * **The passkey opens one thing:** closing or leaving what it opened, or reloading the page, locks it again. Browsing
   records in the Audit explorer and running searches in Hunt count as one opening. A page left open and unused locks
   itself after 5 minutes. A passkey opens one session only.
-* **Weekly change:** a password or PIN lasts 7 days. After that, only Profile opens until both are changed.
+* **Weekly change:** off for every account until the person turns it on, on their own Profile page (password and PIN needed; also to turn it off again). While it is on, a password or PIN lasts 7 days (`--rotate-days`). After that, only Profile opens until both are changed. Turning it on counts from the last change, so an older password is due at once.
 * **Stolen or forgotten:** make backup codes under Profile, Backup codes. On the sign-in page, "Use a backup code" asks for
   your user and one code, and only a right code then asks for a new password and PIN. That ends every session of that
   person. Each code works once, and new codes replace old ones. Keep them away from this computer.

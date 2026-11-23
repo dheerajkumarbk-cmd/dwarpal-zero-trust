@@ -26,12 +26,13 @@ class DwHome extends DwView {
     const todo = [];
     if (!p.backupCodesLeft) todo.push(h('li', null, h('b', null, 'You have no backup codes. '), 'Make some, so a forgotten or stolen password cannot lock you out. ', link('#/profile/backup', 'Create backup codes')));
     else if (p.backupCodesLeft <= 3) todo.push(h('li', null, h('b', null, 'Only ' + p.backupCodesLeft + ' backup codes left. '), link('#/profile/backup', 'Make new ones')));
-    if (days <= 2) todo.push(h('li', null, h('b', null, 'Your password and PIN must change in ' + days + (days === 1 ? ' day. ' : ' days. ')), link('#/profile?at=password', 'Change them')));
+    if (p.rotates && days <= 2) todo.push(h('li', null, h('b', null, 'Your password and PIN must change in ' + days + (days === 1 ? ' day. ' : ' days. ')), link('#/profile?at=password', 'Change them')));
     if (s.sessions.length > 1) todo.push(h('li', null, h('b', null, 'You are signed in ' + s.sessions.length + ' times. '), 'If one is not you, end it in ', link('#/profile?at=sessions', 'Profile'), '.'));
     fill(this, this.title('Home'),
       h('div', {class: 'cards'},
         card('#/profile', p.person.display, 'Signed in as', p.person.roles.join(', ').toLowerCase()),
-        card('#/profile?at=password', whenSec(p.changeBy).slice(0, 10), 'Change by', 'Password and PIN last ' + p.rotationDays + ' days'),
+        p.rotates ? card('#/profile?at=password', whenSec(p.changeBy).slice(0, 10), 'Change by', 'Password and PIN last ' + p.rotationDays + ' days')
+          : card('#/profile?at=rotation', 'Off', 'Timed change', 'Password and PIN do not expire'),
         card('#/profile/backup', String(p.backupCodesLeft), 'Backup codes', 'One-use codes left'),
         card('#/profile?at=sessions', String(s.sessions.length), 'Open sessions', 'Places you are signed in')),
       panel('What needs doing', todo.length ? h('ul', {class: 'brief'}, todo) : h('p', {class: 'empty'}, 'Nothing. Your account is in good order.')),

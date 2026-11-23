@@ -88,6 +88,7 @@ final class ConsoleRoutes {
         s.route("POST", "profile/passkey", Kind.WRITE, null, false, c -> setPasskey(s, c));
         s.route("POST", "profile/passkey/begin", Kind.WRITE, null, false, c -> beginPasskey(s, c));
         s.route("POST", "profile/backup-codes", Kind.WRITE, null, false, c -> backupCodes(s, c));
+        s.route("POST", "profile/rotation", Kind.WRITE, null, false, c -> setRotation(s, c));
         // ---- identity, modules, lab, stream
         s.route("GET", "me", Kind.READ, null, false, c -> me(s, c));
         s.route("GET", "me/activity", Kind.READ, null, false, c -> activity(s, c));
@@ -222,7 +223,8 @@ final class ConsoleRoutes {
         return Reply.ok(JsonValue.object().put("person", person(c.person()))
                 .put("passwordChanged", t.passwordChanged().toString()).put("pinChanged", t.pinChanged().toString())
                 .put("changeBy", t.changeBy().toString()).put("changeDue", JsonValue.bool(t.due()))
-                .put("rotationDays", JsonValue.num(t.rotationDays())).put("passkeySet", JsonValue.bool(s.passkeys.isSet(c.person().id()).orElse(t.passkeySet())))
+                .put("rotationDays", JsonValue.num(t.rotationDays())).put("rotates", JsonValue.bool(t.rotates()))
+                .put("passkeySet", JsonValue.bool(s.passkeys.isSet(c.person().id()).orElse(t.passkeySet())))
                 .put("passkeyKind", s.passkeys.kind())
                 .put("passkeyNeeded", JsonValue.bool(needsPasskey(c.person())))
                 .put("passkeyLock", JsonValue.bool(s.passkeyWindow != null))
@@ -267,6 +269,17 @@ final class ConsoleRoutes {
         Ctx.Fields f = c.fields(Set.of("password", "pin", "newPin"));
         return changed(s, c, s.auth.changePin(c.person().id(), f.text("password", 1024), f.text("pin", 64),
                 f.text("newPin", 64), c.source), "PIN", true);
+    }
+
+    /** The person's own switch for the timed change of password and PIN ("on" or "off"; off until they turn it on). */
+    private static Reply setRotation(ConsoleServer s, Ctx c) {
+        Ctx.Fields f = c.fields(Set.of("password", "pin", "state"));
+        String state = f.text("state", 3);
+        if (!state.equals("on") && !state.equals("off")) {
+            return Reply.error(400, "invalid request");
+        }
+        return changed(s, c, s.auth.setRotation(c.person().id(), f.text("password", 1024), f.text("pin", 64),
+                state.equals("on"), c.source), "timed change setting", false);
     }
 
     /** Only people whose role opens confidential views have anything for a passkey to protect. */

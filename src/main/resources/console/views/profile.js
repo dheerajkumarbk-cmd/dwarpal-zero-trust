@@ -60,10 +60,11 @@ class DwProfile extends DwView {
       h('div', {class: 'cards'},
         card('Signed in as', person.id, person.display),
         card('Role', person.roles.join(', ').toLowerCase(), 'Decides which views open'),
-        card('Change by', whenSec(p.changeBy).slice(0, 10), 'Password and PIN last ' + p.rotationDays + ' days', '#/profile?at=password'),
+        p.rotates ? card('Change by', whenSec(p.changeBy).slice(0, 10), 'Password and PIN last ' + p.rotationDays + ' days', '#/profile?at=password')
+          : card('Timed change', 'Off', 'Password and PIN do not expire', '#/profile?at=rotation'),
         p.passkeyNeeded ? card('Passkey', p.passkeySet ? 'Set' : 'Not set', p.passkeySet ? 'Opens confidential views' : 'Needed for confidential views', '#/profile?at=passkey') : null,
         h('a', {class: 'card', href: '#/profile/backup'}, h('div', {class: 'n small'}, String(p.backupCodesLeft)), h('div', {class: 'l'}, 'Backup codes'), h('div', {class: 'd'}, 'One-use codes left'))),
-      h('div', {class: 'grid two'}, this.passwordPanel(p), this.pinPanel(p), p.passkeyNeeded ? this.passkeyPanel(p) : null, this.codesLink(p)),
+      h('div', {class: 'grid two'}, this.passwordPanel(p), this.pinPanel(p), p.passkeyNeeded ? this.passkeyPanel(p) : null, this.rotationPanel(p), this.codesLink(p)),
       spot('sessions', cream('Your open sessions', note('Signed in somewhere you do not recognise? End that session, then change your password.'), this.sessions)));
     await this.drawSessions();
   }
@@ -125,6 +126,22 @@ class DwProfile extends DwView {
         await api.setPasskey(a, b, c);
         await this.after();
         return 'Passkey saved.';
+      })));
+  }
+
+  /** The person's own switch for the timed change of password and PIN. It is off until they turn it on. */
+  rotationPanel(p) {
+    const pw = field('rt-pw', 'Password', 'current-password');
+    const pin = field('rt-pin', 'Security key PIN', 'one-time-code');
+    const next = p.rotates ? 'off' : 'on';
+    return spot('rotation', panel('Timed password change: ' + (p.rotates ? 'on' : 'off'),
+      note(p.rotates
+        ? 'Your password and PIN must change every ' + p.rotationDays + ' days. Turning this off removes that limit.'
+        : 'Your password and PIN do not expire. Turning this on makes them last ' + p.rotationDays + ' days from the last change, so if they are older than that you must change both at once.'),
+      secretForm([pw, pin], 'Turn ' + next, async ([a, b]) => {
+        await api.setRotation(a, b, next);
+        await this.after();
+        return 'Timed change is now ' + next + '.';
       })));
   }
 

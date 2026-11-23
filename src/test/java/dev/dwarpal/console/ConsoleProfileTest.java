@@ -223,8 +223,10 @@ class ConsoleProfileTest {
 
     @Test
     void afterAWeekNothingOpensUntilPasswordAndPinChange() throws Exception {
-        f.clock.advance(ConsoleAuth.WEEKLY);
         Sess s = f.login("ana");
+        assertEquals(200, rotation(s, "on").status());
+        f.clock.advance(ConsoleAuth.WEEKLY);
+        s = f.login("ana");
         assertTrue(f.get("/console/api/me", s).body().contains("\"changeDue\":true"));
         assertEquals(428, f.get("/console/api/soc/queue", s).status());
         assertEquals(200, f.get("/console/api/profile", s).status());
@@ -233,6 +235,57 @@ class ConsoleProfileTest {
         assertEquals(200, f.post("/console/api/profile/pin", s, "{\"password\":\"" + NEW_PASSWORD + "\",\"pin\":\"" + f.person("ana").pin()
                 + "\",\"newPin\":\"" + NEW_PIN + "\"}").status());
         assertEquals(200, f.get("/console/api/soc/queue", s).status());
+    }
+
+    private Resp rotation(Sess s, String state) throws Exception {
+        return f.post("/console/api/profile/rotation", s, "{" + proof(s.user()) + ",\"state\":\"" + state + "\"}");
+    }
+
+    @Test
+    void theTimedChangeIsOffUntilThePersonTurnsItOn() throws Exception {
+        f.clock.advance(ConsoleAuth.WEEKLY.multipliedBy(4));
+        Sess s = f.login("ana");
+        assertTrue(f.get("/console/api/me", s).body().contains("\"changeDue\":false"), "off by default: nothing expires");
+        assertTrue(f.get("/console/api/profile", s).body().contains("\"rotates\":false"));
+        assertEquals(200, f.get("/console/api/soc/queue", s).status());
+    }
+
+    @Test
+    void theSwitchNeedsTheRightPasswordAndPinAndCanBeTurnedOffAgain() throws Exception {
+        Sess s = f.login("ana");
+        assertEquals(401, f.post("/console/api/profile/rotation", s, "{\"password\":\"not-the-password-at-all\",\"pin\":\"" + f.person("ana").pin() + "\",\"state\":\"on\"}").status());
+        assertEquals(400, rotation(s, "maybe").status());
+        assertTrue(f.get("/console/api/profile", s).body().contains("\"rotates\":false"), "a refused request changes nothing");
+        assertEquals(200, rotation(s, "on").status());
+        assertTrue(f.get("/console/api/profile", s).body().contains("\"rotates\":true"));
+        f.clock.advance(ConsoleAuth.WEEKLY);
+        s = f.login("ana");   // the old session has run out of its own lifetime by now
+        assertTrue(f.get("/console/api/me", s).body().contains("\"changeDue\":true"));
+        assertEquals(200, rotation(s, "off").status(), "the profile stays open while a change is due");
+        assertTrue(f.get("/console/api/me", s).body().contains("\"changeDue\":false"));
+        assertEquals(200, f.get("/console/api/soc/queue", s).status());
+    }
+
+    @Test
+    void theSwitchSurvivesARestartAndAnOldFileMeansOff(@TempDir Path dir) throws Exception {
+        Path console = dir.resolve("console");
+        Files.createDirectories(console);
+        ConsoleAuth.Person person = new ConsoleAuth.Person("ana", "Ana", Set.of(Role.ANALYST));
+        ConsoleAuth.Enrolment e = new ConsoleAuth.Enrolment(person, "first-password-1", "first-pin-1");
+        Path store = console.resolve("credentials.txt");
+        ConsoleAuth one = new ConsoleAuth(List.of(e), f.clock, 10_000, 1_000, store, ConsoleAuth.WEEKLY);
+        assertFalse(one.standing("ana").rotates());
+        assertEquals(Change.OK, one.setRotation("ana", "first-password-1", "first-pin-1", true, "127.0.0.1").status());
+        ConsoleAuth two = new ConsoleAuth(List.of(e), f.clock, 10_000, 1_000, store, ConsoleAuth.WEEKLY);
+        assertTrue(two.standing("ana").rotates());
+        f.clock.advance(ConsoleAuth.WEEKLY);
+        assertTrue(two.changeDue("ana"));
+        // a file written before the switch existed has eleven fields and means "off"
+        String[] fields = Files.readAllLines(store).stream().filter(l -> l.startsWith("ana|")).findFirst().orElseThrow().split("\\|", -1);
+        Files.writeString(store, String.join("|", java.util.Arrays.copyOf(fields, 11)) + "\n");
+        ConsoleAuth old = new ConsoleAuth(List.of(e), f.clock, 10_000, 1_000, store, ConsoleAuth.WEEKLY);
+        assertFalse(old.standing("ana").rotates());
+        assertFalse(old.changeDue("ana"));
     }
 
     @Test

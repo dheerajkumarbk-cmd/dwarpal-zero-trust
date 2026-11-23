@@ -148,6 +148,8 @@ export const api = {
   changePin: (password, pin, newPin) => post('profile/pin', {password, pin, newPin}),
   setPasskey: (password, pin, passkey) => post('profile/passkey', {password, pin, passkey}),
   backupCodes: (password, pin) => post('profile/backup-codes', {password, pin}),
+  /** Switches the timed change of password and PIN on or off for the signed-in person (state is 'on' or 'off'). */
+  setRotation: (password, pin, state) => post('profile/rotation', {password, pin, state}),
   sessions: () => get('session/list'),
   revokeSession: (id) => post('session/revoke', {id}),
   modules: () => get('modules'),
