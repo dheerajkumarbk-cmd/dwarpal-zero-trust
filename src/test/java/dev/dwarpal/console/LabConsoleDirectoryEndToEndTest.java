@@ -62,7 +62,7 @@ class LabConsoleDirectoryEndToEndTest {
         Thread launcher = new Thread(() -> {
             try {
                 ConsoleMain.run(new String[]{"--dir", dir.toString(), "--users", "30", "--warmup-days", "1", "--port", "0",
-                        "--db", "test"}, out);
+                        "--db", "test", "--simple", "off"}, out);
             } catch (Exception e) {
                 out.println("launcher failed: " + e);
             }

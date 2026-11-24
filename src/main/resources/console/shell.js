@@ -1,6 +1,6 @@
 // The shell: login, navigation built from /console/api/modules, routing, the live feed, keyboard, step-up, status bar.
 import {deviceSupported, signChallenge, deviceMessage} from './webauthn.js';
-import {api, ApiError, setUnlocker} from './api.js';
+import {api, ApiError, setUnlocker, NO_PIN} from './api.js';
 import {h, fill, unavailable} from './dom.js';
 import {lists} from './table.js';
 import {toast} from './toast.js';
@@ -23,6 +23,12 @@ const BUILT_IN = {
   overview: 'dw-overview', queue: 'dw-queue', cases: 'dw-cases', hunt: 'dw-hunt', entity: 'dw-entity',
   response: 'dw-response', audit: 'dw-audit', attack: 'dw-attack', scans: 'dw-scans', home: 'dw-home',
 };
+
+/**
+ * Views that open from a button on another page, not from the side panel: the alert queue is the Cases page, Hunt,
+ * Entity, ATT&CK and Scans open from Overview and from a case, and the guide is part of the Scenario lab.
+ */
+const IN_PAGES = new Set(['queue', 'hunt', 'entity', 'attack', 'scans', 'guide']);
 
 /** One opening of confidential data. Browsing Audit records or running Hunt searches stays one opening; anything else is a new one. */
 function place(hash) {
@@ -254,8 +260,10 @@ class DwApp extends HTMLElement {
   }
 
   renderNav() {
-    const builtIn = this.modules.filter((m) => m.kind === 'builtin');
-    const extra = this.modules.filter((m) => m.kind !== 'builtin');
+    // the side panel lists the places people work in; the rest open from buttons on those pages
+    const shown = (m) => !IN_PAGES.has(m.id);
+    const builtIn = this.modules.filter((m) => m.kind === 'builtin' && shown(m));
+    const extra = this.modules.filter((m) => m.kind !== 'builtin' && shown(m));
     fill(this.nav,
       builtIn.length ? h('h2', null, builtIn.some((m) => m.id === 'overview') ? 'SOC' : 'Your space') : null,
       builtIn.map((m) => h('a', {href: '#/' + m.id, 'data-id': m.id}, m.title)),
@@ -273,9 +281,9 @@ class DwApp extends HTMLElement {
       h('div', {class: 'foot-top'},
         h('div', null, h('div', {class: 'brand'}, 'Dwarpal'), h('p', {class: 'foot-line'}, 'A Zero Trust gate and security operations centre, built on NIST SP 800-207. Every request is checked, every action is recorded.')),
         h('div', {class: 'foot-cols'},
-          group('Work', go('queue', 'Alert queue'), go('cases', 'Cases'), go('response', 'Response'), go('scans', 'Scans')),
-          group('Reports', go('overview', 'Daily report', '#/overview?at=report'), go('audit', 'Audit explorer'), go('attack', 'ATT&CK map'), go('hunt', 'Hunt')),
-          group('Help', h('button', {type: 'button', on: {click: () => glossary(this.me.passkeyNeeded)}}, 'Glossary'), go('guide', 'Guide', '#/m/guide'), go('lab', 'Scenario lab', '#/m/lab'), h('a', {href: '#/profile'}, 'Profile')))),
+          group('Work', go('cases', 'Cases'), go('response', 'Response'), go('lab', 'Scenario lab', '#/m/lab')),
+          group('Look into', go('hunt', 'Hunt'), go('audit', 'Audit trail'), go('attack', 'ATT&CK map'), go('scans', 'Scans')),
+          group('Help', h('button', {type: 'button', on: {click: () => glossary(this.me.passkeyNeeded)}}, 'Glossary'), h('a', {href: '#/profile'}, 'Profile')))),
       h('div', {class: 'foot-end'}, h('span', null, 'Dwarpal, a college project built at home.'), this.unlockClock(),
         h('span', null, 'Times are scenario time (UTC).')));
   }
@@ -317,7 +325,7 @@ class DwApp extends HTMLElement {
     this.newAlerts = (this.newAlerts || 0) + 1;
     clearTimeout(this.alertNotice);
     this.alertNotice = setTimeout(() => {
-      toast(this.newAlerts === 1 ? 'A new alert was raised.' : this.newAlerts + ' new alerts were raised.', '', {href: '#/queue?at=queue', text: 'Open the queue'});
+      toast(this.newAlerts === 1 ? 'A new alert was raised.' : this.newAlerts + ' new alerts were raised.', '', {href: '#/cases', text: 'Open Cases'});
       this.newAlerts = 0;
     }, 1500);
   }
@@ -427,7 +435,7 @@ class DwApp extends HTMLElement {
     if (params.get('at')) this.spot(params.get('at'));
     for (const a of this.nav.querySelectorAll('a')) {
       const key = a.getAttribute('data-id');
-      const cur = key === id || (id === 'case' && key === 'queue') || (id === 'm' && key === 'm/' + parts[1]);
+      const cur = key === id || ((id === 'case' || id === 'queue') && key === 'cases') || (id === 'm' && key === 'm/' + parts[1]);
       if (cur) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     }
@@ -562,7 +570,9 @@ class DwApp extends HTMLElement {
       };
       const dlg = h('dialog', {'aria-labelledby': 'ev-title'});
       dlg.addEventListener('cancel', () => done(false));
-      if (!this.me.passkeySet) {
+      const simple = !!this.me.simple;
+      const keyAsked = !simple || this.me.passkeyNeeded;
+      if (!this.me.passkeySet && !simple) {
         dlg.append(h('h1', {id: 'ev-title'}, 'Set your passkey first'),
           h('p', {class: 'note'}, 'An elevation needs a passkey of your own. Set one now, then come back.'),
           h('div', {class: 'row'}, h('button', {type: 'button', class: 'primary', on: {click: () => {
@@ -570,16 +580,17 @@ class DwApp extends HTMLElement {
             this.navigate('#/profile?at=passkey');
           }}}, 'Set my passkey'), h('button', {type: 'button', on: {click: () => done(false)}}, 'Cancel')));
       } else {
-        const pin = h('input', {type: 'password', id: 'ev-pin', autocomplete: 'off', required: true, spellcheck: false});
-        const device = this.me.passkeyKind === 'webauthn';
-        const key = device ? {value: ''} : h('input', {type: 'password', id: 'ev-key', autocomplete: 'off', required: true, spellcheck: false});
+        const pin = simple ? {value: NO_PIN} : h('input', {type: 'password', id: 'ev-pin', autocomplete: 'off', required: true, spellcheck: false});
+        const device = keyAsked && this.me.passkeyKind === 'webauthn';
+        const key = !keyAsked ? {value: NO_PIN} : device ? {value: ''} : h('input', {type: 'password', id: 'ev-key', autocomplete: 'off', required: true, spellcheck: false});
         const why = h('input', {type: 'text', id: 'ev-why', autocomplete: 'off', required: true, maxlength: 200,
           placeholder: 'For example: approving the new analyst'});
         const msg = h('p', {class: 'note', role: 'alert'});
         const form = h('form', {class: 'stack', method: 'dialog'}, h('h1', {id: 'ev-title'}, 'Start an elevation'),
-          h('p', {class: 'note'}, 'Privileged changes need your security PIN, your passkey and a reason. The elevation lasts 10 minutes, '
+          h('p', {class: 'note'}, (simple ? (keyAsked ? 'Privileged changes need your passkey and a reason.' : 'Privileged changes need a reason.')
+            : 'Privileged changes need your security PIN, your passkey and a reason.') + ' The elevation lasts 10 minutes, '
             + 'the footer counts them down, and everything you do inside it is written to the audit trail under it.'),
-          h('label', {for: 'ev-pin'}, 'Security PIN'), pin, device ? [] : [h('label', {for: 'ev-key'}, 'Passkey'), key],
+          simple ? [] : [h('label', {for: 'ev-pin'}, 'Security PIN'), pin], device || !keyAsked ? [] : [h('label', {for: 'ev-key'}, 'Passkey'), key],
           h('label', {for: 'ev-why'}, 'Reason'), why, msg,
           h('div', {class: 'row'}, h('button', {type: 'submit', class: 'primary'}, device ? 'Start with Windows Hello' : 'Start'), h('button', {type: 'button', on: {click: () => done(false)}}, 'Cancel')));
         form.addEventListener('submit', async (e) => {
@@ -593,8 +604,8 @@ class DwApp extends HTMLElement {
           } catch (err) {
             msg.textContent = err.status === 429 ? 'Too many attempts. Try again in ' + (err.retryAfter || 5) + ' s.'
               : err.status === 400 ? 'Give a reason of 5 to 200 characters.' : deviceMessage(err) || 'That PIN or passkey is not right.';
-            pin.value = '';
-            key.value = '';
+            if (!simple) pin.value = '';
+            if (keyAsked) key.value = '';
           }
         });
         dlg.append(form);
@@ -608,6 +619,8 @@ class DwApp extends HTMLElement {
   // ---- step-up ------------------------------------------------------------------------------------------
   /** Resolves after a fresh second factor (password and key PIN again); rejects if the person gives up. */
   needStepUp() {
+    // with the simple sign-in the server asks for no step-up (a registered passkey is asked by its own dialog instead)
+    if (this.me && this.me.simple) return Promise.resolve(true);
     return new Promise((resolve, reject) => {
       const pw = h('input', {type: 'password', id: 'su-pw', autocomplete: 'current-password', required: true});
       const pin = h('input', {type: 'password', id: 'su-pin', autocomplete: 'one-time-code', required: true});

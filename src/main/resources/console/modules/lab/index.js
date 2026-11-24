@@ -1,7 +1,38 @@
 // Scenario lab: launch attacks, control the scenario clock, write rules and playbooks, export a run.
 import { el, clear, button, stylesheet, table } from './dom.js';
+import { api as mainApi } from '../../api.js';
 
-const KIND = { ATTACK: 'Attack', LOOK_ALIKE: 'Harmless look-alike', BASELINE: 'Baseline' };
+/** The three attacks the lab shows, in plain words. The server's own texts stay the reference for the tests. */
+const PLAIN = {
+  A1: {
+    title: 'Stolen password tried from abroad',
+    story: 'An attacker bought a leaked password and tries it from a server in Russia, on a computer Dwarpal has never seen.',
+    see: 'Dwarpal blocks the login at once and says why: new country, new address, unknown computer. No alert is needed, '
+      + 'because nothing got in.',
+    act: 'Nothing. This is Zero Trust working on its own: the right password alone is not enough.',
+    wait: 'This attack is stopped at the door, so the SOC stays quiet. That is the point.',
+  },
+  A6: {
+    title: 'Stolen laptop',
+    story: 'A thief has the laptop and its security key, logs in from a network Dwarpal knows, then runs hidden PowerShell, '
+      + 'plugs in a USB drive and copies finance files.',
+    see: 'The login looks right, so it is let in (no gate can tell). But the laptop\'s signed sensor reports what happens '
+      + 'next, and a critical alert (P1) appears below.',
+    act: 'Press "Confirm attack and respond". Dwarpal cuts the laptop off the network and records your signed decision.',
+    noLogin: 'The thief\'s login comes first; wait a moment.',
+    wait: 'The thief is still working. The alert appears within about 15 minutes of scenario time (a lead can press Fast-forward).',
+  },
+  A8: {
+    title: 'Malware calling home',
+    story: 'A program started from a Word document connects to the same outside address every minute, the rhythm of '
+      + 'malware waiting for orders.',
+    see: 'Two sources agree, the laptop\'s signed sensor and the firewall, so a critical alert (P1) appears. It takes about '
+      + 'two hours of scenario time: a lead can press Fast-forward 2 h.',
+    act: 'Press "Confirm attack and respond". Dwarpal isolates the laptop.',
+    noLogin: 'There is no login in this attack: it all happens on the laptop.',
+    wait: 'The malware needs a while to show its rhythm: a lead can press Fast-forward 2 h.',
+  },
+};
 
 function view(root, shell) {
   stylesheet('/console/modules/lab/lab.css');
@@ -36,19 +67,11 @@ function view(root, shell) {
   // ---- clock ------------------------------------------------------------------------------------------
   function drawStatus(s) {
     clear(status);
-    const parts = [
-      ['Clock', s.state],
-      ['Scenario time', s.now],
-      ['Speed', s.speed + 'x'],
-      ['Open P1', s.openByPriority.P1],
-      ['Open P2', s.openByPriority.P2],
-      ['Open P3', s.openByPriority.P3],
-      ['Open P4', s.openByPriority.P4],
-      ['Alerts raised', s.alertsRaised],
-    ];
-    for (const [k, v] of parts) {
-      status.append(el('span', { class: 'lab-stat' }, el('b', {}, k + ': '), String(v)));
-    }
+    const open = s.openByPriority;
+    status.append(
+      el('span', { class: 'lab-stat' }, el('b', {}, 'Scenario time: '), String(s.now).replace('T', ' ').slice(0, 16) + ' UTC'),
+      el('span', { class: 'lab-stat' }, el('b', {}, 'Clock: '), s.state === 'RUNNING' ? 'running (' + s.speed + 'x)' : String(s.state).toLowerCase()),
+      el('span', { class: 'lab-stat' }, el('b', {}, 'Open critical / high: '), String(open.P1) + ' / ' + String(open.P2)));
     if (s.problem) status.append(el('span', { class: 'lab-bad' }, s.problem));
   }
 
@@ -57,23 +80,17 @@ function view(root, shell) {
   }
 
   function controls() {
-    const speed = el('input', { id: 'lab-speed', type: 'number', min: 1, max: 3600, value: 60 });
-    const minutes = el('select', { 'aria-label': 'fast-forward' },
-      [10, 30, 60, 120, 360].map((m) => el('option', { value: m }, m >= 60 ? m / 60 + ' h' : m + ' min')));
+    const minutes = el('select', { 'aria-label': 'how far to jump ahead' },
+      [30, 60, 120, 360].map((m) => el('option', { value: m }, m >= 60 ? m / 60 + ' h' : m + ' min')));
+    minutes.value = '120';
     const roles = shell.me.person.roles;
     if (!roles.includes('LEAD') && !roles.includes('ADMIN')) {
-      return el('p', {}, 'The clock runs by itself. Pause, speed and fast-forward are for SOC leads.');
+      return el('p', {}, 'The scenario clock runs by itself (a simulated minute every second). Only a SOC lead can pause it or jump ahead.');
     }
     return el('div', { class: 'lab-controls' },
       button('Pause', () => act(api.post('control/pause', {}), drawStatus)),
       button('Resume', () => act(api.post('control/resume', {}), drawStatus)),
-      el('label', { for: 'lab-speed' }, 'Speed (simulated seconds per second)'),
-      speed,
-      button('Set speed', () => act(api.post('control/speed', { speed: Number(speed.value) }), (s) => {
-        drawStatus(s);
-        say('Speed changed.');
-      })),
-      minutes,
+      el('span', {}, 'Jump ahead'), minutes,
       button('Fast-forward', async () => {
         say('Fast-forwarding...');
         await act(api.post('control/fastforward', { minutes: Number(minutes.value) }), (s) => {
@@ -97,65 +114,140 @@ function view(root, shell) {
 
   // ---- scenarios --------------------------------------------------------------------------------------
   function card(s) {
+    const p = PLAIN[s.id] || { title: s.title, story: s.attacker, see: s.defender, act: '' };
     return el('article', { class: 'lab-card' },
-      el('h3', {}, s.id + '  ' + s.title),
-      el('p', { class: 'lab-kind' }, KIND[s.kind] || s.kind),
-      el('h4', {}, 'What the attacker does'),
-      el('p', {}, s.attacker),
-      el('h4', {}, 'What the defender should see'),
-      el('p', {}, s.defender),
-      s.techniques.length ? el('p', { class: 'lab-tech' }, 'MITRE: ' + s.techniques.join('; ')) : null,
-      button('Launch ' + s.id, () => launch(s.id)));
+      el('h3', {}, p.title),
+      el('h4', {}, 'What happens'),
+      el('p', {}, p.story),
+      el('h4', {}, 'What you will see'),
+      el('p', {}, p.see),
+      p.act ? el('h4', {}, 'What you do') : null,
+      p.act ? el('p', {}, p.act) : null,
+      button('Start this attack', () => launch(s.id), { class: 'primary' }));
   }
 
   async function launch(id) {
-    say('Launching ' + id + '...');
+    say('Starting ' + ((PLAIN[id] || {}).title || id) + '...');
     await act(api.post('launch/' + id, {}), (r) => {
       lastLaunch = r.launch.number;
-      say(r.note);
-      clear(result);
-      result.append(el('h3', {}, 'Launched ' + r.launch.scenario),
-        el('p', {}, r.launch.person ? 'About ' + r.launch.person + (r.launch.devices.length ? ' (' + r.launch.devices.join(', ') + ')' : '')
-          : 'About everyone with no earlier suspicion.'),
-        el('p', {}, 'Plays between ' + r.launch.startsAt + ' and ' + r.launch.endsAt + ' (scenario time).'),
-        el('div', { class: 'lab-report' }));
+      say('Started. The results appear below as the attack plays out; this page refreshes by itself.');
       loadJournal();
       showReport(r.launch.number);
     });
   }
 
+  const OUTCOME = {
+    DENY: 'Blocked', STEP_UP: 'Asked for a second factor', ALLOW: 'Let in', ALLOW_LIMITED: 'Let in with limits',
+  };
+  const LEVEL = { P1: 'Critical (P1)', P2: 'High (P2)', P3: 'Medium (P3)', P4: 'Low (P4)' };
+  const stamp = (t) => String(t || '').replace('T', ' ').slice(0, 16);
+
   async function showReport(n) {
     await act(api.get('launches/' + n), (r) => {
-      let box = result.querySelector('.lab-report');
-      if (!box) {
-        box = el('div', { class: 'lab-report' });
-        result.append(box);
+      const l = r.launch;
+      const p = PLAIN[l.scenario] || { title: l.scenario };
+      // keep what the person is reading or typing: only redraw when something new arrived
+      const sig = JSON.stringify([n, r.decisions.length, r.alerts.map((a) => a.alertId)]);
+      if (result.dataset && result.getAttribute('data-sig') === sig) return;
+      clear(result);
+      result.setAttribute('data-sig', sig);
+      result.append(el('h3', {}, 'Running: ' + p.title),
+        el('p', {}, l.person ? 'The target is ' + l.person + (l.devices.length ? ', laptop ' + l.devices.join(', ') : '') + '.'
+          : 'About everyone with no earlier suspicion.'));
+      result.append(el('h4', {}, '1. What the access gate decided'));
+      result.append(r.decisions.length
+        ? el('ul', {}, r.decisions.map((d) => el('li', {}, el('b', {}, OUTCOME[d.outcome] || d.outcome),
+          ' at ' + stamp(d.at) + '. Chance this is an attack: ' + d.pAttack
+          + (d.reasons ? '. Why: ' + d.reasons : d.signals ? '. Signals: ' + d.signals : '') + '.')))
+        : el('p', {}, p.noLogin || 'No login in this attack yet.'));
+      result.append(el('h4', {}, '2. What the SOC raised'));
+      if (!r.alerts.length) {
+        result.append(el('p', {}, 'Nothing yet. ' + (p.wait || 'The attack is still playing out.')));
+        return;
       }
-      clear(box);
-      box.append(el('h4', {}, 'What the lab has produced so far'));
-      box.append(r.decisions.length
-        ? table(['Request', 'Engine decision', 'Policy', 'Chance of attack', 'Signals'],
-          r.decisions.map((d) => [d.requestId, d.outcome, d.policy, d.pAttack, d.signals || '-']))
-        : el('p', {}, 'No engine decision yet (this scenario has none, or time has not reached it).'));
-      box.append(r.alerts.length
-        ? table(['Priority', 'Rule', 'Engine', 'May act', 'Why'],
-          r.alerts.map((a) => [a.priority, a.rule, a.engine, a.actionable ? 'yes' : 'no', a.reasons.join('; ')]))
-        : el('p', {}, 'No alert about this scenario yet.'));
+      for (const a of r.alerts) result.append(alertBox(a, l));
     });
+  }
+
+  /** One alert in plain words, with the actions right next to it: no searching. */
+  function alertBox(a, l) {
+    const out = el('p', { class: 'lab-message', role: 'status' });
+    const verdict = async (outcome, label) => {
+      out.className = 'lab-message';
+      out.textContent = 'Signing...';
+      try {
+        const r = await mainApi.verdict(a.alertId, outcome);
+        const res = r.result || {};
+        out.className = r.socStatus === 200 ? 'lab-good' : 'lab-bad';
+        out.textContent = r.socStatus === 200
+          ? label + '. ' + plainResult(res)
+          : 'The SOC refused: ' + (res.message || res.error || r.socStatus);
+      } catch (e) {
+        out.className = 'lab-bad';
+        out.textContent = 'Not signed: ' + (e && e.message ? e.message : 'error');
+      }
+    };
+    return el('div', { class: 'lab-alert' },
+      el('p', {}, el('b', {}, LEVEL[a.priority] || a.priority), '  ' + a.rule),
+      a.summary ? el('p', {}, a.summary) : null,
+      a.reasons.length ? el('p', { class: 'lab-kind' }, 'Why: ' + a.reasons.slice(0, 3).join('; ')) : null,
+      el('p', { class: 'lab-kind' }, a.actionable
+        ? 'Dwarpal may act on this alert once an analyst confirms it.'
+        : 'Watch only: the evidence is not strong enough for Dwarpal to act by itself. A person decides.'),
+      el('div', { class: 'lab-row' },
+        canSign() ? button(a.actionable ? 'Confirm attack and respond' : 'Confirm attack', () => verdict('TRUE_POSITIVE', 'Confirmed'), { class: 'primary' }) : null,
+        canSign() ? button('Not an attack', () => verdict('FALSE_POSITIVE', 'Closed as not an attack')) : null,
+        button('Open the case', () => openCase(l))),
+      canSign() ? null : el('p', { class: 'lab-kind' }, 'Analysts (ana, ben) sign decisions. Sign in as one of them to respond; as a lead you oversee.'),
+      out);
+  }
+
+  function canSign() {
+    const s = shell.me.signing;
+    return !s || s.canSign !== false;
+  }
+
+  function plainResult(res) {
+    const parts = [];
+    if (res.status === 'AWAITING_SECOND_ANALYST') {
+      parts.push('This touches a protected person or device, so a second analyst must confirm it. They see it in their Notices.');
+    } else if (res.isolated && res.isolated.length) {
+      parts.push('Cut off the network: ' + res.isolated.join(', ') + '.');
+    }
+    if (typeof res.actions === 'number' && res.status !== 'AWAITING_SECOND_ANALYST') {
+      parts.push(res.actions + ' action' + (res.actions === 1 ? '' : 's') + ' taken.');
+    }
+    if (res.message && res.status !== 'AWAITING_SECOND_ANALYST') parts.push('(' + res.message + ')');
+    return parts.join(' ');
+  }
+
+  /** The case about the launch's laptop or person: open ones first, the most urgent first. */
+  async function openCase(l) {
+    try {
+      const all = (await mainApi.cases()).cases;
+      const ids = new Set([l.person, ...(l.devices || [])].filter(Boolean));
+      const order = { P1: 1, P2: 2, P3: 3, P4: 4 };
+      const hit = all.filter((c) => ids.has(c.key.id)).sort((x, y) => (x.state === y.state ? 0 : x.state === 'OPEN' ? -1 : 1)
+        || order[x.priority] - order[y.priority])[0];
+      if (hit) shell.navigate('#/case/' + encodeURIComponent(hit.id));
+      else say('No case about ' + [...ids].join(', ') + ' yet.', true);
+    } catch (e) {
+      say(e && e.message ? e.message : 'Could not open the case.', true);
+    }
   }
 
   async function loadJournal() {
     await act(api.get('launches'), (r) => {
       clear(journal);
-      journal.append(el('h3', {}, 'Launched so far'));
-      journal.append(r.launches.length
-        ? table(['#', 'Scenario', 'By', 'About', 'Starts', ''], r.launches.slice().reverse().map((l) => [
-          String(l.number), l.scenario, l.by, l.person || '-', l.startsAt,
-          button('Results', () => {
-            lastLaunch = l.number;
-            showReport(l.number);
-          })]))
-        : el('p', {}, 'Nothing yet.'));
+      if (!r.launches.length) return;
+      journal.append(el('h3', {}, 'Started so far'));
+      journal.append(table(['#', 'Attack', 'By', 'Target', ''], r.launches.slice().reverse().slice(0, 8).map((l) => [
+        String(l.number), (PLAIN[l.scenario] || {}).title || l.scenario, l.by, l.person || '-',
+        button('Show results', () => {
+          lastLaunch = l.number;
+          result.removeAttribute('data-sig');
+          showReport(l.number);
+        })])));
     });
   }
 
@@ -230,12 +322,14 @@ function view(root, shell) {
   }
 
   // ---- page -------------------------------------------------------------------------------------------
-  root.append(el('h2', {}, 'Scenario lab'),
-    el('p', {}, 'Launch an attack on the simulated company, then follow it through the analyst console. Everyone in it is made up.'),
-    status, controls(), message,
-    el('h3', {}, 'Scenarios'), scenarios, result, journal,
+  const advanced = el('details', {}, el('summary', {}, 'Advanced: write your own detection rule, or export this run'),
     el('h3', {}, 'Write your own rule or playbook'), sandbox,
     el('h3', {}, 'Export'), exportView());
+  root.append(el('h2', {}, 'Scenario lab'),
+    el('p', {}, 'Start one of three attacks on a made-up company and watch Dwarpal handle it. Everything is on this page: '
+      + 'what the gate decided, what the SOC raised, and the buttons to respond.'),
+    status, controls(), message,
+    scenarios, result, journal, advanced);
 
   (async () => {
     await act(api.get('scenarios'), (r) => r.scenarios.forEach((s) => scenarios.append(card(s))));

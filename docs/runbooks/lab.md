@@ -25,7 +25,7 @@ Options, all optional:
 |---|---|---|
 | `--dir` | `lab` | The lab directory: certificates, secrets, demo logins, connector files, audit anchor |
 | `--seed` | `7` | The simulated organisation; the same seed gives the same people and the same attacks |
-| `--users` | `60` | People in the organisation (6 to 10,000) |
+| `--users` | `20` | People in the organisation (6 to 10,000); the console defaults to 20 so the lists stay readable |
 | `--speed` | `60` | Simulated seconds per real second (60 = a simulated minute each second; the whole 8-day script takes about 3 hours) |
 | `--warmup-days` | `3` | Simulated days run at once at start, so the baselines exist before the first live minute |
 | `--port` | `8443` | The console's port (`0` picks a free one) |
@@ -34,6 +34,7 @@ Options, all optional:
 | `--db` | `on` | `on` the directory database, `test` the throwaway test database, `off` no database |
 | `--passkey` | `device` | `device` real device passkeys (Windows Hello, phone, security key); `typed` the old typed passkey |
 | `--trail` | `on` | `on` saves the audit trail to disk and checks it at every start; `off` keeps it in memory |
+| `--simple` | `on` | `on` the simple sign-in: password only, no PIN anywhere, and the console is open by default; a person who registers a passkey is asked for it on confidential views and risky actions. `off` password and PIN at sign-in and step-up, and the passkey for every analyst |
 
 ## What you get
 
@@ -50,7 +51,19 @@ Options, all optional:
 
 ## Your account
 
-* **First sign-in:** use the password and PIN the launcher prints. Analysts, leads and administrators then set a passkey
+* **Simple sign-in (the default, `--simple on`):** sign in with the password the launcher prints; no PIN is asked
+  anywhere. Nothing inside the console asks for a secret until you register a passkey on your Profile page; from then on
+  confidential views and risky actions ask for that passkey (one Windows Hello tap). A lead's elevation asks only for a
+  reason, plus the passkey once one is registered. The rest of this section describes `--simple off`.
+* **Cases:** one page for the work (the alert queue and the case list are the same page; "Show closed cases too" adds
+  the closed ones). "Take this case" makes you responsible for it and its deadline; other analysts stop seeing it (leads
+  still do). A protected person or device needs two analysts: `ana` and `ben` hold the signing keys, so one signs and
+  the other opens the case and presses Confirm (they are told in Notices). The lead `cleo` oversees and signs nothing.
+  In the lab the second analyst has 24 hours of scenario time (about 24 real minutes at the default speed).
+* **Scenario lab:** shows three attacks (A1 stolen password from abroad, A6 stolen laptop, A8 malware calling home) in
+  plain words, with the gate's decision, the SOC's alerts and the buttons to respond on the same page. The other
+  scenarios stay in the catalogue for the tests and can still be launched by id through the API.
+* **First sign-in (`--simple off`):** use the password and PIN the launcher prints. Analysts, leads and administrators then set a passkey
   in Profile: case details, entity risk, Hunt results, reports, audit records and the run export stay closed until they
   enter it. A plain user opens nothing confidential, so has no passkey and starts on Home.
 * **The passkey opens one thing:** closing or leaving what it opened, or reloading the page, locks it again. Browsing

@@ -27,6 +27,11 @@ public final class LabVerdictSigner implements VerdictSigner {
     }
 
     @Override
+    public boolean canSign(String analystId) {
+        return dev.dwarpal.sim.SimOrganisation.SIGNING_ANALYSTS.contains(analystId);
+    }
+
+    @Override
     public String notice() {
         return NOTICE;
     }

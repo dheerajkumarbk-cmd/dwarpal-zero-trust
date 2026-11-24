@@ -101,6 +101,9 @@ export function setUnlocker(fn) {
   unlocker = fn;
 }
 
+/** What the forms send in place of the PIN when the console runs the simple sign-in (the server does not check it then). */
+export const NO_PIN = 'none';
+
 export const api = {
   // ---- session
   async login(user, password) {

@@ -6,10 +6,21 @@ import {priority, flag, entityLink, entities, evidence, techniques, provenance, 
 import {when, whenSec, untilDeadline, num} from '../format.js';
 
 const OUTCOMES = [
-  ['TRUE_POSITIVE', 'True positive', 'The alert is right: act (the playbooks may revoke, deny or isolate).'],
-  ['FALSE_POSITIVE', 'False positive', 'The alert is wrong: undo what was done on its account.'],
-  ['BENIGN', 'Benign', 'Real, but expected: close without action.'],
+  ['TRUE_POSITIVE', 'Confirm attack', 'The alert is right. Dwarpal acts at once: it may block the account, refuse the address or cut the laptop off the network.'],
+  ['FALSE_POSITIVE', 'Not an attack', 'The alert is wrong. Anything done because of it is undone, and the case closes.'],
+  ['BENIGN', 'Harmless, close', 'It really happened, but it is expected (for example an administrator at work). The case closes, nothing is done.'],
 ];
+const ANALYSTS = ['ana', 'ben', 'cleo'];
+/** The analysts with a signing key in the lab; the lead oversees and signs nothing. */
+const SIGNERS = ['ana', 'ben'];
+
+/** The first signature a case is waiting on, read from its timeline: who signed, and which alert. */
+function waitingOn(timeline) {
+  const hit = timeline.entries.slice().reverse().find((t) => /awaiting_second_analyst/.test(t.detail || ''));
+  if (!hit) return null;
+  const m = /^(\w+) on (\S+?):/.exec(hit.detail);
+  return m ? {who: hit.actor, outcome: m[1], alert: m[2]} : {who: hit.actor, outcome: 'TRUE_POSITIVE', alert: null};
+}
 
 class DwCase extends DwView {
   async render() {
@@ -56,12 +67,43 @@ class DwCase extends DwView {
         this.assignment(c, mine),
         d.links.length ? panel('Linked cases', h('ul', {class: 'plain'}, d.links.map((l) => h('li', null, link('#/case/' + encodeURIComponent(l), l))))) : null),
       this.result ? this.result : null,
+      c.awaitingSecondAnalyst ? this.secondBox(d, mine) : null,
       panel('Alerts and evidence', d.rankedAlerts.map((a) => this.alert(a))),
       h('div', {class: 'grid'}, this.timelinePanel(), this.notesPanel(c)));
   }
 
+  canSign() {
+    const s = this.shell.me.signing;
+    return !s || s.canSign !== false;
+  }
+
+  /** The two-person rule, on the page where it is decided: who signed, and the button for the second analyst. */
+  secondBox(d, mine) {
+    const w = waitingOn(this.timeline);
+    const alert = w && w.alert ? d.rankedAlerts.find((a) => a.id === w.alert) : d.rankedAlerts[0];
+    if (w && w.who === mine) {
+      return h('div', {class: 'result', role: 'status'}, h('b', null, 'Waiting for a second analyst.'),
+        h('div', null, 'You signed this. The action touches a protected person or device, so a second analyst must confirm it: '
+          + SIGNERS.filter((x) => x !== mine).join(' or ') + ' signs in, opens this case and presses Confirm. They are told in their Notices.'));
+    }
+    if (!this.canSign()) {
+      return h('div', {class: 'result', role: 'status'}, h('b', null, 'Waiting for a second analyst.'),
+        h('div', null, (w ? w.who : 'An analyst') + ' signed it; ' + SIGNERS.filter((x) => !w || x !== w.who).join(' or ')
+          + ' must confirm. As a lead you oversee: you can give the case to them, but signing is for analysts.'));
+    }
+    const lift = w && w.outcome === 'FALSE_POSITIVE';
+    const label = lift ? 'Confirm: not an attack' : 'Confirm attack';
+    return h('div', {class: 'result', role: 'status'},
+      h('b', null, 'Your confirmation is needed.'),
+      h('div', null, (w ? w.who : 'Another analyst') + ' signed ' + (alert ? 'alert ' + alert.id + ' (' + alert.rule + ')' : 'this case')
+        + '. It touches a protected person or device, so it waits for a second analyst. Check the evidence below, then confirm.'),
+      alert ? h('div', {class: 'row'}, h('button', {type: 'button', class: 'primary', on: {click: () =>
+        this.decide(alert, lift ? 'FALSE_POSITIVE' : 'TRUE_POSITIVE', label, 'You are the second analyst. Your signature lets the action go ahead.')}}, label)) : null);
+  }
+
   assignment(c, mine) {
-    const who = h('input', {type: 'text', id: 'assignee', placeholder: 'analyst id', 'aria-label': 'Assign to', spellcheck: false});
+    const who = h('select', {id: 'assignee', 'aria-label': 'Give to'},
+      h('option', {value: ''}, 'Give to...'), ANALYSTS.filter((x) => x !== mine).map((x) => h('option', {value: x}, x)));
     const msg = h('p', {class: 'note', role: 'alert'});
     const go = async (assignee) => {
       msg.textContent = '';
@@ -73,10 +115,13 @@ class DwCase extends DwView {
         msg.textContent = 'Not assigned: ' + e.message;
       }
     };
-    return panel('Assignment',
-      h('div', {class: 'row'}, h('button', {type: 'button', class: 'primary', on: {click: () => go(mine)}}, 'Assign to me'),
-        h('div', {class: 'grow'}, who), h('button', {type: 'button', on: {click: () => who.value.trim() && go(who.value.trim())}}, 'Assign')),
-      msg, note('The SOC API refuses a case about the analyst themselves, and says "not found" for cases you may not see.'));
+    return panel('Who works on it',
+      h('div', {class: 'row'}, c.assignee === mine ? h('b', null, 'This case is yours.')
+        : h('button', {type: 'button', class: 'primary', on: {click: () => go(mine)}}, 'Take this case'),
+        who, h('button', {type: 'button', on: {click: () => who.value && go(who.value)}}, 'Give')),
+      msg, note('Assigning makes one analyst responsible for the case and its deadline (SLA). Other analysts no longer see it in their list '
+        + '(leads still do), so two people never work on the same case. The person you give it to is told in their Notices. '
+        + 'Then decide below: Confirm attack, Not an attack, or Harmless.'));
   }
 
   alert(a) {
@@ -91,8 +136,9 @@ class DwCase extends DwView {
       h('div', null, 'Evidence (audit sequence numbers): ', evidence(a.evidence)),
       h('h3', null, 'Why this rank'),
       a.reasons.length ? h('ul', {class: 'tight'}, a.reasons.map((r) => h('li', null, r))) : h('p', {class: 'muted'}, 'The ranker recorded no reason.'),
-      h('div', {class: 'row'}, h('b', null, 'Decide:'), OUTCOMES.map(([o, label, help]) =>
-        h('button', {type: 'button', title: help, on: {click: () => this.decide(a, o, label, help)}}, label))));
+      !this.canSign() ? note('Analysts (ana, ben) sign decisions. As a lead you oversee: give the case to one of them above.') :
+      h('div', {class: 'row'}, h('b', null, 'Decide:'), OUTCOMES.map(([o, label, help], i) =>
+        h('button', {type: 'button', class: i === 0 && a.actionable ? 'primary' : null, title: help, on: {click: () => this.decide(a, o, label, help)}}, label))));
   }
 
   /** Confirm, ask for a fresh step-up if needed, sign (the server signs with the lab's analyst key) and show what happened. */
@@ -100,7 +146,7 @@ class DwCase extends DwView {
     const dlg = h('dialog', {'aria-labelledby': 'dv-title'});
     dlg.addEventListener('close', () => dlg.remove());
     const msg = h('p', {class: 'note', role: 'alert'});
-    const go = h('button', {type: 'button', class: 'primary'}, 'Sign and submit');
+    const go = h('button', {type: 'button', class: 'primary'}, 'Sign and send');
     go.addEventListener('click', async () => {
       go.disabled = true;
       msg.textContent = '';
@@ -125,9 +171,9 @@ class DwCase extends DwView {
         msg.textContent = 'Not signed: ' + e.message;
       }
     });
-    dlg.append(h('h1', {id: 'dv-title'}, 'Sign verdict: ' + label),
+    dlg.append(h('h1', {id: 'dv-title'}, label),
       h('p', null, 'Alert ' + a.id + ' (' + a.rule + ')'), h('p', {class: 'note'}, help),
-      h('p', {class: 'note'}, 'The verdict is signed with the lab\'s analyst key for you, held by the console server as a stand-in for your own hardware-bound key. It can make the playbooks act. You may be asked for a fresh second factor.'),
+      h('p', {class: 'note'}, 'Your decision is signed with your analyst key and written to the audit trail.'),
       msg, h('div', {class: 'row'}, go, h('button', {type: 'button', on: {click: () => dlg.close()}}, 'Cancel')));
     document.body.append(dlg);
     dlg.showModal();

@@ -1,5 +1,5 @@
 // Sign-in: the development identity provider asks for a password and then the PIN of the (simulated) security key.
-import {api} from '../api.js';
+import {api, NO_PIN} from '../api.js';
 import {h, fill} from '../dom.js';
 import {startGlobe} from '../globe.js';
 
@@ -38,6 +38,12 @@ class DwLogin extends HTMLElement {
       try {
         const r = await api.login(user.value.trim(), pw.value);
         pw.value = '';
+        if (r.secondFactor && r.secondFactor.kind === 'none') {
+          // the simple sign-in: the password is all the console asks for
+          await api.verify(r.loginId, NO_PIN);
+          this.ctx.onDone();
+          return;
+        }
         this.step2(r.loginId, r.expiresInSeconds);
       } catch (err) {
         msg.textContent = this.explain(err);
@@ -45,7 +51,7 @@ class DwLogin extends HTMLElement {
       }
     });
     fill(this.card, h('div', null, h('h1', null, 'Sign in'),
-      h('p', {class: 'note'}, 'Your password first, then the PIN of your security key.'),
+      h('p', {class: 'note'}, 'Your user name and password.'),
       form));
     user.focus();
   }

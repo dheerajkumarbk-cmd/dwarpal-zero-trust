@@ -233,7 +233,10 @@ public final class LabWorld implements AutoCloseable {
         telemetry.cast().values().forEach(cast::addAll);
         ceo = org.users.stream().map(SimOrganisation.User::id).filter(u -> !cast.contains(u)).findFirst()
                 .orElseThrow(() -> new IllegalStateException("every user is cast in an attack; use more users"));
-        ResponseSettings settings = ResponseSettings.defaults().withProtected(Set.of(ceo, "ana", "ben"), Set.of());
+        // the lab clock runs about 60 times faster than a real one: a one-hour wait for the second analyst would lapse in a
+        // real minute, before anyone could sign in as another analyst, so the lab gives the longest wait allowed
+        ResponseSettings settings = ResponseSettings.defaults().withProtected(Set.of(ceo, "ana", "ben"), Set.of())
+                .withSecondAnalystWindow(java.time.Duration.ofHours(24));
 
         // ---- part D: collectors into the chain
         firewall = new FirewallCollector("lab", telemetry.leases());

@@ -1,4 +1,5 @@
-// The alert queue (open cases ranked P1 to P4) and the case list (all cases). Every row says why it has its rank.
+// Cases: one page for the work. Open cases ranked P1 to P4 by default; a switch adds the closed ones to look back.
+// Every row says why it has its rank. (The old "Alert queue" address opens this page too.)
 import {api} from '../api.js';
 import {h, fill, link, panel, spot, note} from '../dom.js';
 import {DwView} from '../view.js';
@@ -13,6 +14,7 @@ export class DwQueue extends DwView {
   all = false;
 
   async render() {
+    if (this.ctx.params && this.ctx.params.get('closed') === '1') this.all = true;
     const data = this.all ? await api.cases() : await api.queue();
     const rows = (this.all ? data.cases : data.queue).slice().sort((a, b) =>
       (ORDER[a.priority] - ORDER[b.priority]) || (b.score - a.score) || a.openedAt.localeCompare(b.openedAt));
@@ -62,12 +64,17 @@ export class DwQueue extends DwView {
       onSelect: (r) => this.loadWhy(r),
     });
     this.tbl = t;
+    const closed = h('input', {type: 'checkbox', id: 'qclosed'});
+    closed.checked = this.all;
+    closed.addEventListener('change', () => this.shell.navigate(closed.checked ? '#/cases?closed=1' : '#/cases'));
+    const mine = this.shell.me.person.id;
+    const myCount = this.rows.filter((r) => r.assignee === mine && r.state.toLowerCase() === 'open').length;
     fill(this,
-      this.title(this.all ? 'Cases' : 'Alert queue', h('span', {class: 'muted'}, 'P1 ' + counts.P1 + ' / P2 ' + counts.P2 + ' / P3 ' + counts.P3 + ' / P4 ' + counts.P4)),
-      note(this.all ? 'Every case, open and closed: use this to look back. ' + this.rows.filter((r) => r.state.toLowerCase() !== 'open').length + ' of ' + this.rows.length + ' are no longer open; until a case is closed, this list matches the Alert queue.'
-        : 'The work to do now: open cases only. A closed case leaves this list and stays in Cases.'),
-      note('Ranked by priority, then score. Keys: j / k move, Enter opens. Reasons load for the first ' + AUTO_WHY + ' rows and for the row you select (each case read is recorded in the audit trail).'),
-      h('div', {class: 'row'}, h('div', {class: 'grow'}, search)),
+      this.title('Cases', h('span', {class: 'muted'}, 'P1 ' + counts.P1 + ' / P2 ' + counts.P2 + ' / P3 ' + counts.P3 + ' / P4 ' + counts.P4)),
+      note('Most urgent first. Open a case to see what happened and to decide: confirm the attack, or close it as harmless. '
+        + (myCount ? myCount + ' open case' + (myCount === 1 ? ' is' : 's are') + ' assigned to you.' : '')),
+      h('div', {class: 'row'}, h('div', {class: 'grow'}, search),
+        h('label', {for: 'qclosed'}, closed, ' Show closed cases too')),
       shown.length ? spot('queue', t.el) : h('p', {class: 'empty'}, this.rows.length ? 'No case matches the filter.'
         : this.all ? 'The SOC API reports no cases you may see.' : 'The SOC API reports an empty queue for you.'));
     this.fillWhy(shown, t);
@@ -102,8 +109,6 @@ export class DwQueue extends DwView {
 }
 
 class DwQueueEl extends DwQueue {}
-class DwCases extends DwQueue {
-  all = true;
-}
+class DwCases extends DwQueue {}
 customElements.define('dw-queue', DwQueueEl);
 customElements.define('dw-cases', DwCases);

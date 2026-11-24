@@ -1,5 +1,5 @@
-// Overview: the shift handover. Numbers first, then a few plain sentences on what needs attention, then how alerts are
-// moving, then the cases and risk behind them. Every panel loads on its own; one that fails says "unavailable" and the
+// Overview: the shift handover. Numbers first, then a few plain sentences on what needs attention, buttons to the work,
+// three pictures (open cases, progress, risk) and the most urgent cases. Every panel loads on its own; one that fails says "unavailable" and the
 // rest stay. Everything here is worked out from data the console already has.
 import {api} from '../api.js';
 import {h, fill, link, panel, cream, spot, note, unavailable} from '../dom.js';
@@ -7,14 +7,11 @@ import {DwView} from '../view.js';
 import {table} from '../table.js';
 import {priority, flag, entityLink} from '../parts.js';
 import {untilDeadline, num, count, span, when, whenSec} from '../format.js';
-import {hbars, stacked, funnel} from '../chart.js';
+import {hbars, funnel} from '../chart.js';
 
 const ORDER = {P1: 1, P2: 2, P3: 3, P4: 4};
 const PRIORITIES = ['P1', 'P2', 'P3', 'P4'];
-const HOUR = 3600000;
-const BARS = 12;
 
-const section = (n, text) => h('div', {class: 'section-head'}, h('span', {class: 'eyebrow'}, 'Part ' + n), h('h2', null, text));
 
 class DwOverview extends DwView {
   async render() {
@@ -24,20 +21,18 @@ class DwOverview extends DwView {
     const again = h('button', {type: 'button', on: {click: () => this.refresh()}}, 'Refresh');
     const report = spot('report', cream('Daily report', slot('report')));
     report.classList.add('wide');
+    const go = (href, text, primary) => link(href, text, primary ? 'button-link primary' : 'button-link');
     fill(this, this.title('Overview'),
-      section(1, 'Shift handover at a glance'), slot('cards'),
+      slot('cards'),
       h('section', {class: 'panel cream'}, h('div', {class: 'panel-head'}, h('h2', null, 'What needs attention'), h('span', {class: 'spacer'}), this.stamp, again), slot('brief')),
-      h('div', {class: 'quick'}, link('#/scans', 'Run a scan', 'button-link'), link('#/queue', 'Open the queue', 'button-link'),
-        link('#/hunt', 'Start a hunt', 'button-link'), link('#/response', 'Respond to a case', 'button-link')),
-      section(2, 'Alert flow and triage'),
+      h('div', {class: 'quick'}, go('#/cases', 'Open Cases', true), go('#/m/lab', 'Start an attack'), go('#/response', 'Response'),
+        go('#/hunt', 'Search events (Hunt)'), go('#/attack', 'ATT&CK map'), go('#/scans', 'Run a scan'), go('#/audit', 'Audit trail')),
       h('div', {class: 'grid charts'},
-        panel('Alerts by priority over time', note('By when the case opened, closed cases included'), slot('overTime')),
-        panel('Events by source', note('Last 24 hours of scenario time'), slot('bySource')),
-        panel('From alert to closed case', note('How far the work has got so far'), slot('funnel')),
-        panel('Open cases by priority', note('What is still waiting'), slot('byPriority'))),
-      section(3, 'Cases, risk and reporting'),
-      h('div', {class: 'grid two'},
-        panel('Most urgent cases', slot('attention')), panel('Top entities by risk', note('Bars are relative to the highest score'), slot('byRisk')), report));
+        panel('Open cases by priority', note('What is still waiting'), slot('byPriority')),
+        panel('From alert to closed case', note('How far the work has got'), slot('funnel')),
+        panel('Who is most at risk', note('People and devices, highest risk first'), slot('byRisk'))),
+      panel('Most urgent cases', slot('attention')),
+      h('details', null, h('summary', null, 'Daily report (for SOC leads)'), report));
     await this.refresh();
     this.onLive(['case.changed', 'alert.new', 'isolation.changed'], () => this.refresh(true), 3000);
   }
@@ -47,12 +42,11 @@ class DwOverview extends DwView {
     // one request per kind of data, shared by the panels: the charts add no read to the audit trail
     const metrics = api.metrics(o);
     const queue = api.queue(o);
-    const cases = api.cases(o);
     const risk = api.riskTop(o);
     const counts = this.counts();
     await Promise.all([this.part('cards', () => this.cards(metrics, queue)), this.part('brief', () => this.brief(metrics, queue, risk, counts)),
-      this.part('attention', () => this.attention(queue)), this.part('overTime', () => this.overTime(cases)),
-      this.part('byPriority', () => this.byPriority(metrics)), this.part('bySource', () => this.bySource(counts)),
+      this.part('attention', () => this.attention(queue)),
+      this.part('byPriority', () => this.byPriority(metrics)),
       this.part('funnel', () => this.funnel(metrics)), this.part('byRisk', () => this.byRisk(risk)),
       quiet ? null : this.part('report', () => this.report())]);
     fill(this.stamp, 'Updated ' + whenSec(this.lab.time).slice(11, 19) + ' scenario time');
@@ -77,10 +71,10 @@ class DwOverview extends DwView {
     const raised = this.lab.counts ? this.lab.counts.alertsRaised : '-';
     const card = (n, l, what, href, alarm) => h('a', {class: 'card' + (alarm ? ' alarm' : ''), href}, h('div', {class: 'n'}, String(n)), h('div', {class: 'l'}, l), h('div', {class: 'd'}, what));
     return h('div', {class: 'cards overview'}, card(raised, 'Alerts raised', 'Since this lab began', '#/cases'),
-      card(total, 'Open cases', m.cases.unassigned + ' with no owner', '#/queue'),
-      card(open.P1 + open.P2, 'Critical and high', open.P1 + ' P1, ' + open.P2 + ' P2', '#/queue', open.P1 > 0),
-      card(m.cases.breached, 'SLA breached', 'Past their response deadline', '#/queue', m.cases.breached > 0),
-      card(median, 'Median open age', 'How long open cases have waited', '#/queue'));
+      card(total, 'Open cases', m.cases.unassigned + ' with no owner', '#/cases'),
+      card(open.P1 + open.P2, 'Critical and high', open.P1 + ' P1, ' + open.P2 + ' P2', '#/cases', open.P1 > 0),
+      card(m.cases.breached, 'SLA breached', 'Past their response deadline', '#/cases', m.cases.breached > 0),
+      card(median, 'Median open age', 'How long open cases have waited', '#/cases'));
   }
 
   /** Plain sentences, most important first, each worked out from the live figures. */
@@ -114,45 +108,19 @@ class DwOverview extends DwView {
     const q = await queue;
     const rows = q.queue.filter((r) => r.priority === 'P1' || r.priority === 'P2')
       .sort((a, b) => ORDER[a.priority] - ORDER[b.priority] || b.score - a.score).slice(0, 6);
-    if (!rows.length) return h('div', null, h('p', {class: 'empty'}, 'No open P1 or P2 case that you may see.'), link('#/queue', 'Open the queue'));
+    if (!rows.length) return h('div', null, h('p', {class: 'empty'}, 'No open P1 or P2 case that you may see.'), link('#/cases', 'Open the queue'));
     const t = table([
       {head: 'Priority', cell: (r) => priority(r.priority)}, {head: 'Entity', cell: (r) => entityLink(r.key)},
       {head: 'SLA', cell: (r) => h('span', null, untilDeadline(r.deadline, this.lab.time || r.openedAt), r.breached ? ' ' : null, r.breached ? flag('BREACHED', 'bad') : null)},
       {head: '', cell: (r) => link('#/case/' + encodeURIComponent(r.id), 'Open')},
     ], rows, {onOpen: (r) => this.shell.navigate('#/case/' + encodeURIComponent(r.id))});
-    return h('div', null, t.el, h('div', {class: 'row'}, link('#/queue', 'The whole queue (' + q.queue.length + ')')));
+    return h('div', null, t.el, h('div', {class: 'row'}, link('#/cases', 'All open cases (' + q.queue.length + ')')));
   }
 
   async counts() {
     const to = new Date(new Date(this.lab.time).getTime() + 1000);
     const from = new Date(to.getTime() - 86400000);
     return api.counts('* | count by dataset', from.toISOString(), to.toISOString());
-  }
-
-  datasets(seen) {
-    const wanted = ['firewall', 'endpoint', 'cloud'];
-    return wanted.concat([...seen.keys()].filter((k) => !wanted.includes(k)));
-  }
-
-  /** Twelve bars ending now, each wide enough that together they cover the oldest case. */
-  async overTime(cases) {
-    const rows = (await cases).cases;
-    if (!rows.length) return h('p', {class: 'empty'}, 'No case that you may see.');
-    const opened = rows.map((r) => new Date(r.openedAt).getTime());
-    const now = new Date(this.lab.time).getTime();
-    const age = Math.max(HOUR, now - Math.min(...opened));
-    const hours = [1, 2, 4, 6, 12, 24].find((x) => age / (x * HOUR) <= BARS - 1) || 24 * Math.ceil(age / (24 * HOUR * (BARS - 1)));
-    const width = hours * HOUR;
-    const end = Math.ceil(now / width) * width;
-    const start = end - BARS * width;
-    const bars = Array.from({length: BARS}, (_, i) => ({P1: 0, P2: 0, P3: 0, P4: 0, at: start + i * width}));
-    rows.forEach((r, i) => {
-      bars[Math.min(BARS - 1, Math.max(0, Math.floor((opened[i] - start) / width)))][r.priority] += r.alerts;
-    });
-    const stamp = (t) => (hours >= 24 ? when(new Date(t).toISOString()).slice(5, 10) : when(new Date(t).toISOString()).slice(5, 16));
-    return stacked(bars.map((b) => ({parts: PRIORITIES.map((p) => ({tone: p.toLowerCase(), value: b[p]})),
-      title: when(new Date(b.at).toISOString()) + ': ' + PRIORITIES.map((p) => p + ' ' + b[p]).join(', ')})),
-    PRIORITIES.map((p) => ({tone: p.toLowerCase(), label: p})), [0, 1 / 3, 2 / 3, 1].map((f) => stamp(start + f * BARS * width)), 'Alerts by priority over time');
   }
 
   async byPriority(metrics) {
@@ -166,14 +134,6 @@ class DwOverview extends DwView {
     const raised = this.lab.counts ? this.lab.counts.alertsRaised : 0;
     return funnel([{label: 'Alerts raised', value: raised}, {label: 'Cases opened', value: m.tracked},
       {label: 'Picked up', value: m.tracked - m.unassigned}, {label: 'Closed', value: m.tracked - open}], 'From alert to closed case');
-  }
-
-  async bySource(counts) {
-    const r = await counts;
-    if (r.problem) return h('div', {class: 'unavailable'}, 'The count was refused: ' + r.problem);
-    const seen = new Map(r.groups.map((g) => [g.values[0], g.count]));
-    const rows = this.datasets(seen).map((d) => ({label: seen.has(d) ? d : h('span', null, d, ' ', flag('SILENT', 'bad')), value: seen.get(d) || 0})).sort((a, b) => b.value - a.value);
-    return hbars(rows, 'Events by source');
   }
 
   async byRisk(risk) {
