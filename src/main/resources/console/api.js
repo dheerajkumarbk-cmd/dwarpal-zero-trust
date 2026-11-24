@@ -11,10 +11,23 @@ export class ApiError extends Error {
   constructor(status, message, extra) {
     super(message);
     this.status = status;
+    this.data = extra || null;
     this.retryAfter = extra && extra.retryAfterSeconds ? extra.retryAfterSeconds : 0;
     /** For a 423: what is being asked for: 'window' (cases, entities, hunt), 'audit', 'once' (one action), or 'elevation' (a privileged change). */
     this.scope = extra && typeof extra.scope === 'string' ? extra.scope : message === 'elevation required' ? 'elevation' : 'window';
   }
+}
+
+/**
+ * Why a signed verdict was not taken, in plain words. The SOC answers a refusal with "verdict refused" only; the most
+ * common cause by far is a case that an earlier decision already closed (one decision decides every alert in it).
+ */
+export function verdictProblem(e) {
+  const inner = e && e.data && e.data.result ? (e.data.result.error || e.data.result.message) : null;
+  if (e && e.status === 403 && (inner === 'verdict refused' || !inner)) {
+    return 'Already decided: one decision covers the whole case, and this case was closed by an earlier one. Open the case to see it.';
+  }
+  return inner || (e && e.message) || 'error';
 }
 
 /** What a person would call this request; null for the ones that need no notice. */

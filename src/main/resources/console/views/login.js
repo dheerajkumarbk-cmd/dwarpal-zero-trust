@@ -94,7 +94,7 @@ class DwLogin extends HTMLElement {
       msg.textContent = '';
       try {
         const r = await api.recoverCode(user.value.trim(), code.value.trim());
-        this.newSecrets(r.ticket, user.value.trim(), r.expiresInSeconds);
+        this.newSecrets(r.ticket, user.value.trim(), r.expiresInSeconds, r.pinNeeded !== false);
       } catch (err) {
         msg.textContent = err.status === 401 ? 'That user and code do not match.' : this.explain(err);
         code.value = '';
@@ -106,20 +106,22 @@ class DwLogin extends HTMLElement {
     user.focus();
   }
 
-  newSecrets(ticket, who, seconds) {
+  newSecrets(ticket, who, seconds, pinNeeded) {
     const pw = h('input', {type: 'password', id: 'rc-pw', autocomplete: 'new-password', required: true});
-    const pin = h('input', {type: 'password', id: 'rc-pin', autocomplete: 'off', required: true});
+    // with the simple sign-in there is no PIN to choose: the page sends a placeholder and the stored PIN stays
+    const pin = pinNeeded ? h('input', {type: 'password', id: 'rc-pin', autocomplete: 'off', required: true}) : {value: NO_PIN};
+    const both = pinNeeded ? 'password and PIN' : 'password';
     const msg = h('p', {class: 'note', role: 'alert'});
-    const go = h('button', {type: 'submit', class: 'primary'}, 'Set new password and PIN');
+    const go = h('button', {type: 'submit', class: 'primary'}, 'Set new ' + both);
     const form = h('form', {class: 'stack', method: 'dialog'}, h('label', {for: 'rc-pw'}, 'New password (12 characters or more)'), pw,
-      h('label', {for: 'rc-pin'}, 'New PIN (6 characters or more)'), pin, msg, h('div', {class: 'row'}, go));
+      pinNeeded ? [h('label', {for: 'rc-pin'}, 'New PIN (6 characters or more)'), pin] : [], msg, h('div', {class: 'row'}, go));
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       go.disabled = true;
       msg.textContent = '';
       try {
         await api.recover(ticket, pw.value, pin.value);
-        this.step1('Done. Sign in with your new password and PIN.');
+        this.step1('Done. Sign in with your new ' + both + '.');
       } catch (err) {
         if (err.status === 401) {
           this.recover('That step ran out of time. Enter your code again.');
@@ -127,12 +129,12 @@ class DwLogin extends HTMLElement {
         }
         msg.textContent = err.status === 400 ? err.message : this.explain(err);
         pw.value = '';
-        pin.value = '';
+        if (pinNeeded) pin.value = '';
         go.disabled = false;
       }
     });
-    fill(this.card, h('div', null, h('h1', null, 'Choose a new password and PIN'),
-      h('p', {class: 'note'}, 'Code accepted for ' + who + '. Finish within ' + Math.round(seconds / 60) + ' minutes. Everyone using the old password and PIN is signed out, and this code stops working.'), form));
+    fill(this.card, h('div', null, h('h1', null, 'Choose a new ' + both),
+      h('p', {class: 'note'}, 'Code accepted for ' + who + '. Finish within ' + Math.round(seconds / 60) + ' minutes. Everyone using the old ' + both + ' is signed out, and this code stops working.'), form));
     pw.focus();
   }
 

@@ -1,6 +1,6 @@
 // Scenario lab: launch attacks, control the scenario clock, write rules and playbooks, export a run.
 import { el, clear, button, stylesheet, table } from './dom.js';
-import { api as mainApi } from '../../api.js';
+import { api as mainApi, verdictProblem } from '../../api.js';
 
 /** The three attacks the lab shows, in plain words. The server's own texts stay the reference for the tests. */
 const PLAIN = {
@@ -182,12 +182,13 @@ function view(root, shell) {
         out.textContent = r.socStatus === 200
           ? label + '. ' + plainResult(res)
           : 'The SOC refused: ' + (res.message || res.error || r.socStatus);
+        if (r.socStatus === 200 && res.status !== 'AWAITING_SECOND_ANALYST') handledOthers(box);
       } catch (e) {
-        out.className = 'lab-bad';
-        out.textContent = 'Not signed: ' + (e && e.message ? e.message : 'error');
+        out.className = e && e.status === 403 ? 'lab-message' : 'lab-bad';
+        out.textContent = verdictProblem(e);
       }
     };
-    return el('div', { class: 'lab-alert' },
+    const box = el('div', { class: 'lab-alert' },
       el('p', {}, el('b', {}, LEVEL[a.priority] || a.priority), '  ' + a.rule),
       a.summary ? el('p', {}, a.summary) : null,
       a.reasons.length ? el('p', { class: 'lab-kind' }, 'Why: ' + a.reasons.slice(0, 3).join('; ')) : null,
@@ -200,6 +201,18 @@ function view(root, shell) {
         button('Open the case', () => openCase(l))),
       canSign() ? null : el('p', { class: 'lab-kind' }, 'Analysts (ana, ben) sign decisions. Sign in as one of them to respond; as a lead you oversee.'),
       out);
+    return box;
+  }
+
+  /** One decision closes the whole case, so the other alerts of this attack need nothing more. */
+  function handledOthers(done) {
+    for (const other of result.querySelectorAll('.lab-alert')) {
+      if (other === done) continue;
+      const row = other.querySelector('.lab-row');
+      if (row) row.querySelectorAll('button.primary, button:not(:last-child)').forEach((b) => b.remove());
+      const p = other.querySelector('.lab-message');
+      if (p && !p.textContent) p.textContent = 'Handled: your decision above covers this alert too (same case).';
+    }
   }
 
   function canSign() {

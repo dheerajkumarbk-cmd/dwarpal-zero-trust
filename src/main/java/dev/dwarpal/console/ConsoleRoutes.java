@@ -490,7 +490,7 @@ final class ConsoleRoutes {
         String user = f.text("user", 128);
         ConsoleAuth.Recovering r = s.auth.checkBackupCode(user, f.text("code", 64), c.source);
         return switch (r.status()) {
-            case OK -> Reply.ok(JsonValue.object().put("ticket", r.ticket())
+            case OK -> Reply.ok(JsonValue.object().put("ticket", r.ticket()).put("pinNeeded", JsonValue.bool(!s.auth.pinless()))
                     .put("expiresInSeconds", JsonValue.num(ConsoleAuth.RECOVERY_VALID.toSeconds())).build());
             case LOCKED -> {
                 loginFailed(s, user, c, "backup code locked");

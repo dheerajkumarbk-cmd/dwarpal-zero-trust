@@ -1,5 +1,5 @@
 // The case workspace: timeline, evidence linked to audit sequence numbers, notes, assignment, SLA, and signing a verdict.
-import {api} from '../api.js';
+import {api, verdictProblem} from '../api.js';
 import {h, fill, link, panel, note, unavailable} from '../dom.js';
 import {DwView} from '../view.js';
 import {priority, flag, entityLink, entities, evidence, techniques, provenance, forgetCase} from '../parts.js';
@@ -137,6 +137,7 @@ class DwCase extends DwView {
       h('h3', null, 'Why this rank'),
       a.reasons.length ? h('ul', {class: 'tight'}, a.reasons.map((r) => h('li', null, r))) : h('p', {class: 'muted'}, 'The ranker recorded no reason.'),
       !this.canSign() ? note('Analysts (ana, ben) sign decisions. As a lead you oversee: give the case to one of them above.') :
+      this.detail.case.state.toLowerCase() === 'closed' && !this.detail.case.awaitingSecondAnalyst ? note('Decided: this case is closed. One decision covers every alert in it.') :
       h('div', {class: 'row'}, h('b', null, 'Decide:'), OUTCOMES.map(([o, label, help], i) =>
         h('button', {type: 'button', class: i === 0 && a.actionable ? 'primary' : null, title: help, on: {click: () => this.decide(a, o, label, help)}}, label))));
   }
@@ -168,7 +169,7 @@ class DwCase extends DwView {
         go.disabled = false;
         if (!dlg.open) document.body.append(dlg);
         if (!dlg.open) dlg.showModal();
-        msg.textContent = 'Not signed: ' + e.message;
+        msg.textContent = 'Not signed: ' + verdictProblem(e);
       }
     });
     dlg.append(h('h1', {id: 'dv-title'}, label),

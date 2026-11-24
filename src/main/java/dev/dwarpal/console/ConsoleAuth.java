@@ -157,6 +157,8 @@ public final class ConsoleAuth {
     private volatile UserFile users;
     private final int pinIterations;
     private volatile boolean pinless;
+    /** What the recovery page sends as the new PIN when the PIN is switched off: keep the stored one. */
+    static final String KEEP_PIN = "none";
     private final Card dummy;
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
     private final Map<String, Recovery> recoveries = new ConcurrentHashMap<>();
@@ -487,7 +489,9 @@ public final class ConsoleAuth {
         if (r == null || !r.source().equals(source) || !clock.instant().isBefore(r.expiresAt())) {
             return Changed.of(Change.DENIED);
         }
-        if (!strongPassword(r.subject(), newPassword) || !strongPin(newPin)) {
+        // with the simple sign-in the page sends no new PIN: the stored one stays, unused, for --simple off
+        boolean keepPin = pinless && KEEP_PIN.equals(newPin);
+        if (!strongPassword(r.subject(), newPassword) || !keepPin && !strongPin(newPin)) {
             return Changed.of(Change.WEAK);
         }
         recoveries.remove(ticket);
@@ -501,11 +505,13 @@ public final class ConsoleAuth {
         Instant now = clock.instant();
         UserFile.Hashed h = UserFile.hash(newPassword.toCharArray(), passwordIterations);
         byte[] salt = randomBytes(16);
-        byte[] pin = pinHash(newPin, salt, pinIterations);
+        byte[] pin = keepPin ? null : pinHash(newPin, salt, pinIterations);
         List<String> left = new ArrayList<>(e.codes());
         left.remove(r.code());
-        Changed saved = update(r.subject(), x -> x.password(h.iterations(), h.salt(), h.hash(), now).pin(text(salt), text(pin), now)
-                .backupCodes(left), true);
+        Changed saved = update(r.subject(), x -> {
+            CredentialStore.Entry next = x.password(h.iterations(), h.salt(), h.hash(), now);
+            return (keepPin ? next : next.pin(text(salt), text(pin), now)).backupCodes(left);
+        }, true);
         if (byEmergency && saved.status() == Change.OK) {
             vault.used(r.subject());
         }

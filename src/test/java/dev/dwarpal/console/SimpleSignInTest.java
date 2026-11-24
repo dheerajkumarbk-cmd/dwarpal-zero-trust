@@ -82,6 +82,24 @@ class SimpleSignInTest {
     }
 
     @Test
+    void aBackupCodeSetsANewPasswordWithoutAnyPin() throws Exception {
+        Sess s = signIn("ana");
+        Resp made = f.post("/console/api/profile/backup-codes", s, "{\"password\":\"" + f.person("ana").password()
+                + "\",\"pin\":\"" + NO_PIN + "\"}");
+        assertEquals(200, made.status(), made.body());
+        String code = ((dev.dwarpal.wire.JsonValue.JString) ((dev.dwarpal.wire.JsonValue.JArray) ((dev.dwarpal.wire.JsonValue.JObject)
+                made.json()).get("codes").orElseThrow()).elements().get(0)).value();
+        Resp ticket = f.post("/console/api/session/recover/code", null, "{\"user\":\"ana\",\"code\":\"" + code + "\"}");
+        assertEquals(200, ticket.status(), ticket.body());
+        assertTrue(ticket.body().contains("\"pinNeeded\":false"), ticket.body());
+        Resp done = f.post("/console/api/session/recover", null, "{\"ticket\":\"" + ticket.field("ticket")
+                + "\",\"newPassword\":\"a-much-longer-secret-9\",\"newPin\":\"" + NO_PIN + "\"}");
+        assertEquals(200, done.status(), done.body());
+        assertEquals(200, f.login("ana", "a-much-longer-secret-9", NO_PIN).status());
+        assertEquals(401, f.login("ana", f.person("ana").password(), NO_PIN).status(), "the old password is gone");
+    }
+
+    @Test
     void changingThePasswordNeedsTheCurrentPasswordOnly() throws Exception {
         Sess s = signIn("ben");
         Resp wrong = f.post("/console/api/profile/password", s, "{\"password\":\"not-the-password-at-all\",\"pin\":\"" + NO_PIN
