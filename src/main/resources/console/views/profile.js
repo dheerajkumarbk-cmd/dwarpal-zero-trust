@@ -1,7 +1,7 @@
 // Profile: who you are signed in as, and your own password, PIN, passkey and open sessions. Backup codes have a page of
 // their own below it (#/profile/backup), which explains itself before asking for anything.
 // Secrets are typed here and sent once; the server keeps only one-way hashes and the page keeps nothing.
-import {api} from '../api.js';
+import {api, NO_PIN} from '../api.js';
 import {deviceSupported, makePasskey, deviceMessage} from '../webauthn.js';
 import {h, fill, link, panel, cream, spot, note} from '../dom.js';
 import {DwView} from '../view.js';
@@ -13,6 +13,13 @@ const field = (id, text, auto) => {
   const input = h('input', {type: 'password', id, autocomplete: auto, required: true, spellcheck: false});
   return {input, nodes: [h('label', {for: id}, text), input]};
 };
+
+/** True when the console runs the simple sign-in: no PIN is asked anywhere. */
+let simple = false;
+
+/** The PIN box, or with the simple sign-in nothing on the page (the form sends a placeholder the server ignores). */
+const pinField = (id) => (simple ? {input: {get value() { return NO_PIN; }, set value(v) {}}, nodes: []}
+  : field(id, 'Security key PIN', 'one-time-code'));
 
 /** A small form: its fields are cleared whatever happens, so no secret stays on the page. */
 function secretForm(fields, button, send) {
@@ -46,12 +53,14 @@ const card = (l, n, d, href) => h(href ? 'a' : 'div', {class: 'card', href}, h('
 
 class DwProfile extends DwView {
   async render() {
+    simple = !!(this.shell.me && this.shell.me.simple);
     if (this.ctx.args[0] === 'backup') await this.backupPage();
     else await this.draw();
   }
 
   async draw() {
     const p = await api.profile();
+    simple = !!p.simple;
     const person = p.person;
     this.sessions = h('div');
     fill(this, this.title('Profile'),
@@ -60,17 +69,18 @@ class DwProfile extends DwView {
       h('div', {class: 'cards'},
         card('Signed in as', person.id, person.display),
         card('Role', person.roles.join(', ').toLowerCase(), 'Decides which views open'),
-        card('Change by', whenSec(p.changeBy).slice(0, 10), 'Password and PIN last ' + p.rotationDays + ' days', '#/profile?at=password'),
+        p.rotates ? card('Change by', whenSec(p.changeBy).slice(0, 10), 'Password and PIN last ' + p.rotationDays + ' days', '#/profile?at=password')
+          : card('Timed change', 'Off', 'Password and PIN do not expire', '#/profile?at=rotation'),
         p.passkeyNeeded ? card('Passkey', p.passkeySet ? 'Set' : 'Not set', p.passkeySet ? 'Opens confidential views' : 'Needed for confidential views', '#/profile?at=passkey') : null,
         h('a', {class: 'card', href: '#/profile/backup'}, h('div', {class: 'n small'}, String(p.backupCodesLeft)), h('div', {class: 'l'}, 'Backup codes'), h('div', {class: 'd'}, 'One-use codes left'))),
-      h('div', {class: 'grid two'}, this.passwordPanel(p), this.pinPanel(p), p.passkeyNeeded ? this.passkeyPanel(p) : null, this.codesLink(p)),
+      h('div', {class: 'grid two'}, this.passwordPanel(p), simple ? null : this.pinPanel(p), p.passkeyNeeded ? this.passkeyPanel(p) : null, this.rotationPanel(p), this.codesLink(p)),
       spot('sessions', cream('Your open sessions', note('Signed in somewhere you do not recognise? End that session, then change your password.'), this.sessions)));
     await this.drawSessions();
   }
 
   passwordPanel(p) {
     const cur = field('pf-pw', 'Current password', 'current-password');
-    const pin = field('pf-pin', 'Security key PIN', 'one-time-code');
+    const pin = pinField('pf-pin');
     const next = field('pf-new', 'New password (12 characters or more)', 'new-password');
     const again = field('pf-again', 'New password again', 'new-password');
     return spot('password', panel('Change password', note('Last changed ' + whenSec(p.passwordChanged) + '. Your other sessions end when it changes.'),
@@ -98,11 +108,11 @@ class DwProfile extends DwView {
 
   passkeyPanel(p) {
     const pw = field('pk-pw', 'Password', 'current-password');
-    const pin = field('pk-pin', 'Security key PIN', 'one-time-code');
+    const pin = pinField('pk-pin');
     if (p.passkeyKind === 'webauthn') {
       return spot('passkey', panel(p.passkeySet ? 'Replace your device passkey' : 'Register your device passkey',
         note('Your own device (Windows Hello, a phone or a security key) holds the passkey and asks for your PIN, fingerprint or face each time. '
-          + 'The console keeps only the public half. Registering again replaces the earlier device. Your password and PIN prove it is you first.'),
+          + 'The console keeps only the public half. Registering again replaces the earlier device. ' + (simple ? 'Your password proves it is you first. Once registered, Dwarpal asks for it before case details, the audit trail and risky actions; without one, those stay open.' : 'Your password and PIN prove it is you first.')),
         secretForm([pw, pin], p.passkeySet ? 'Replace with this device' : 'Register this device', async ([a, b]) => {
           if (!deviceSupported()) throw new Error('This browser cannot use a device passkey.');
           try {
@@ -125,6 +135,22 @@ class DwProfile extends DwView {
         await api.setPasskey(a, b, c);
         await this.after();
         return 'Passkey saved.';
+      })));
+  }
+
+  /** The person's own switch for the timed change of password and PIN. It is off until they turn it on. */
+  rotationPanel(p) {
+    const pw = field('rt-pw', 'Password', 'current-password');
+    const pin = pinField('rt-pin');
+    const next = p.rotates ? 'off' : 'on';
+    return spot('rotation', panel('Timed password change: ' + (p.rotates ? 'on' : 'off'),
+      note(p.rotates
+        ? 'Your password and PIN must change every ' + p.rotationDays + ' days. Turning this off removes that limit.'
+        : 'Your password and PIN do not expire. Turning this on makes them last ' + p.rotationDays + ' days from the last change, so if they are older than that you must change both at once.'),
+      secretForm([pw, pin], 'Turn ' + next, async ([a, b]) => {
+        await api.setRotation(a, b, next);
+        await this.after();
+        return 'Timed change is now ' + next + '.';
       })));
   }
 
@@ -178,7 +204,7 @@ class DwProfile extends DwView {
 
   codesForm(place, p) {
     const pw = field('bc-pw', 'Password', 'current-password');
-    const pin = field('bc-pin', 'Security key PIN', 'one-time-code');
+    const pin = pinField('bc-pin');
     const left = p.backupCodesLeft;
     fill(place, spot('make', panel(left ? 'Make new codes' : 'Make your codes',
       note(left ? 'You have ' + left + ' left. Making new codes cancels those ' + left + '.' : 'You have none yet.'),

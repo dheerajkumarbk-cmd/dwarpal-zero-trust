@@ -268,6 +268,9 @@ public final class SimOrganisation {
         return List.copyOf(out);
     }
 
+    /** The analysts with a verdict-signing key; the lead (cleo) oversees and signs nothing. */
+    public static final java.util.Set<String> SIGNING_ANALYSTS = java.util.Set.of("ana", "ben");
+
     /** A verdict signed by {@code analyst} ("ana" or "ben") now. */
     public Verdict verdict(String analyst, String alertId, Verdict.Outcome outcome, Instant at) {
         KeyPair k = switch (analyst) {

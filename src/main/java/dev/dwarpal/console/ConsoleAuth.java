@@ -91,7 +91,7 @@ public final class ConsoleAuth {
 
     /** What the Profile page shows about a person's sign-in. */
     public record Standing(Instant passwordChanged, Instant pinChanged, Instant changeBy, boolean due, boolean passkeySet,
-                           int backupCodesLeft, long rotationDays) {
+                           int backupCodesLeft, long rotationDays, boolean rotates) {
     }
 
     private record Pending(String subject, String password, WebAuthn.Challenge challenge, Instant expiresAt, String source) {
@@ -156,6 +156,9 @@ public final class ConsoleAuth {
     private final int passwordIterations;
     private volatile UserFile users;
     private final int pinIterations;
+    private volatile boolean pinless;
+    /** What the recovery page sends as the new PIN when the PIN is switched off: keep the stored one. */
+    static final String KEEP_PIN = "none";
     private final Card dummy;
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
     private final Map<String, Recovery> recoveries = new ConcurrentHashMap<>();
@@ -261,6 +264,19 @@ public final class ConsoleAuth {
         return new Begun(Status.OK, loginId, 0, LOGIN_VALID);
     }
 
+    /**
+     * Switches the security-key PIN off (the simple sign-in of the lab): the password alone opens the session, and the
+     * simulated key signs without asking. The PIN stays stored, so switching it on again needs nothing new.
+     */
+    public void pinless(boolean on) {
+        this.pinless = on;
+    }
+
+    /** True when the PIN is switched off. */
+    public boolean pinless() {
+        return pinless;
+    }
+
     /** Step two: the PIN of the security key. Single use: the login id is gone whatever the answer. */
     public Authenticated complete(String loginId, String pin, String source) {
         Pending p = pending.remove(loginId == null ? "" : loginId);
@@ -289,8 +305,8 @@ public final class ConsoleAuth {
 
     private Authenticated check(String subject, String password, String pin, WebAuthn.Challenge challenge, String source) {
         Card card = cards.get(subject);
-        // an unknown user costs the same PIN work as a known one
-        boolean pinOk = pinMatches(card == null ? dummy : card, pin == null ? "" : pin) && card != null;
+        // an unknown user costs the same PIN work as a known one; with the PIN switched off the key signs without it
+        boolean pinOk = (pinless || pinMatches(card == null ? dummy : card, pin == null ? "" : pin)) && card != null;
         WebAuthn.Assertion assertion = card == null ? BOGUS : card.key().assertion(challenge, pinOk).orElse(BOGUS);
         Optional<IdentityProvider.MfaProof> proof;
         try {
@@ -383,7 +399,7 @@ public final class ConsoleAuth {
             return new Authenticated(Status.LOCKED, null, wait, subject);
         }
         Card card = cards.get(subject);
-        boolean ok = pinMatches(card == null ? dummy : card, pin == null ? "" : pin) && card != null;
+        boolean ok = (pinless || pinMatches(card == null ? dummy : card, pin == null ? "" : pin)) && card != null;
         if (ok) {
             throttle.success(account, source);
             return new Authenticated(Status.OK, card.person(), 0, subject);
@@ -473,7 +489,9 @@ public final class ConsoleAuth {
         if (r == null || !r.source().equals(source) || !clock.instant().isBefore(r.expiresAt())) {
             return Changed.of(Change.DENIED);
         }
-        if (!strongPassword(r.subject(), newPassword) || !strongPin(newPin)) {
+        // with the simple sign-in the page sends no new PIN: the stored one stays, unused, for --simple off
+        boolean keepPin = pinless && KEEP_PIN.equals(newPin);
+        if (!strongPassword(r.subject(), newPassword) || !keepPin && !strongPin(newPin)) {
             return Changed.of(Change.WEAK);
         }
         recoveries.remove(ticket);
@@ -487,27 +505,44 @@ public final class ConsoleAuth {
         Instant now = clock.instant();
         UserFile.Hashed h = UserFile.hash(newPassword.toCharArray(), passwordIterations);
         byte[] salt = randomBytes(16);
-        byte[] pin = pinHash(newPin, salt, pinIterations);
+        byte[] pin = keepPin ? null : pinHash(newPin, salt, pinIterations);
         List<String> left = new ArrayList<>(e.codes());
         left.remove(r.code());
-        Changed saved = update(r.subject(), x -> x.password(h.iterations(), h.salt(), h.hash(), now).pin(text(salt), text(pin), now)
-                .backupCodes(left), true);
+        Changed saved = update(r.subject(), x -> {
+            CredentialStore.Entry next = x.password(h.iterations(), h.salt(), h.hash(), now);
+            return (keepPin ? next : next.pin(text(salt), text(pin), now)).backupCodes(left);
+        }, true);
         if (byEmergency && saved.status() == Change.OK) {
             vault.used(r.subject());
         }
         return saved;
     }
 
-    /** True when the password or the PIN has lasted its full term: until it changes, the person can do nothing else. */
+    /**
+     * True when the person has the timed change switched on and the password or the PIN has lasted its full term: until it
+     * changes, the person can do nothing else. The switch is off for everyone until they turn it on.
+     */
     public boolean changeDue(String subject) {
         CredentialStore.Entry e = entries.get(subject);
-        return e != null && !clock.instant().isBefore(changeBy(e));
+        return e != null && e.rotates() && !clock.instant().isBefore(changeBy(e));
     }
 
     public Standing standing(String subject) {
         CredentialStore.Entry e = entries.get(subject);
         return new Standing(e.passwordChanged(), e.pinChanged(), changeBy(e), changeDue(subject), !e.passkeyHash().isEmpty(),
-                e.codes().size(), rotation.toDays());
+                e.codes().size(), rotation.toDays(), e.rotates());
+    }
+
+    /**
+     * Switches the timed change of one's own password and PIN on or off. Password and PIN prove who is asking, as for every
+     * change of one's own sign-in. Turning it on counts from the last change, so a password older than the term is due at once.
+     */
+    public Changed setRotation(String subject, String password, String pin, boolean on, String source) {
+        Changed proof = prove(subject, password, pin, source);
+        if (proof.status() != Change.OK) {
+            return proof;
+        }
+        return update(subject, e -> e.rotating(on), false);
     }
 
     /** True once a person has chosen their own password or PIN, so the printed first ones mean nothing. */

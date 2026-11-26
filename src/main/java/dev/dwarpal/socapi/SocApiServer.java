@@ -324,6 +324,7 @@ public final class SocApiServer implements AutoCloseable {
                 a = Answer.refuse(503, "unavailable", "internal failure: " + e.getClass().getSimpleName());
             }
             a = audited(a, caller.map(Analyst::id).orElse("unknown"), ex.getRequestMethod(), route, delegationNote);
+            drainUnread(ex);
             send(ex, a);
         } catch (IOException | RuntimeException e) {
             // the connection broke while answering; nobody is left to answer
@@ -730,6 +731,20 @@ public final class SocApiServer implements AutoCloseable {
         try (InputStream in = ex.getRequestBody()) {
             byte[] bytes = in.readNBytes(max + 1);
             return bytes.length > max ? Optional.empty() : Optional.of(bytes);
+        }
+    }
+
+    /**
+     * Reads away a request body that a refusal (wrong method, wrong caller, a limit) left unread, at most the body limit,
+     * before the answer goes out. A client still sending its body while the server answers and closes can otherwise wait
+     * for its own timeout instead of reading the refusal. A body already read gives nothing more; a larger one is left
+     * for the server to cut off with the connection.
+     */
+    private void drainUnread(HttpExchange ex) {
+        try (InputStream in = ex.getRequestBody()) {
+            in.readNBytes(settings.maxBodyBytes());
+        } catch (IOException alreadyClosed) {
+            // the body was read (and closed) by the handler: nothing left to drain
         }
     }
 

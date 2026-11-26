@@ -274,6 +274,38 @@ class CorrelationEngineTest {
     }
 
     @Test
+    void anActionableAlertNamesOnlyWhatSignedEvidenceNamed() {
+        Rig r = new Rig(book(SEQ));
+        r.ep(T, "d1", "process.start", Map.of());
+        r.ep(T.plusSeconds(60), "d1", "network.connect", Map.of());
+        r.ep(T.plusSeconds(120), "d1", "network.connect", Map.of());
+        // a forged firewall line that carries the rule's key and names a victim as well
+        r.add("firewall", "network.flow", SecurityEvent.Provenance.COLLECTED, T.plusSeconds(180), T.plusSeconds(180),
+                List.of(Entity.device("d1"), Entity.device("victim"), Entity.subject("u-victim")),
+                Map.of("dst", "6.6.6.6"));
+        r.run();
+        Alert a = r.alerts.of("seq").getFirst();
+        assertTrue(r.engine.recent().getFirst().actionable(), "signed endpoint evidence");
+        assertTrue(a.entities().contains(Entity.device("d1")));
+        assertTrue(a.entities().contains(Entity.subject("u-d1")));
+        assertFalse(a.entities().contains(Entity.device("victim")), "named only by forgeable evidence");
+        assertFalse(a.entities().contains(Entity.subject("u-victim")), "named only by forgeable evidence");
+    }
+
+    @Test
+    void aCollectedOnlyAlertStillShowsEveryEntityButIsNotActionable() {
+        Rig r = new Rig(book(THRESHOLD));
+        for (int i = 0; i < 5; i++) {
+            r.add("firewall", "network.flow", SecurityEvent.Provenance.COLLECTED, T.plusSeconds(i), T.plusSeconds(i),
+                    List.of(Entity.device("d1"), Entity.subject("u-seen")), Map.of("dst", "6.6.6.6"));
+        }
+        r.run();
+        Alert a = r.alerts.of("th").getFirst();
+        assertFalse(r.engine.recent().getFirst().actionable());
+        assertTrue(a.entities().contains(Entity.subject("u-seen")), "shown, never acted on");
+    }
+
+    @Test
     void absenceFiresOnceWhenAKeyGoesQuietAndAgainOnlyAfterItCameBack() {
         Rig r = new Rig(book(rule("hb", "MEDIUM", "    absence: {where: 'action = sensor.heartbeat', by: device, within: 30m}\n")),
                 new CorrelationEngine.Settings(Duration.ZERO, Duration.ofMinutes(5), 100, 50, 50));

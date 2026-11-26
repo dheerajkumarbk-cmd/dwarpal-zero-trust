@@ -639,7 +639,8 @@ public final class ConsoleServer implements AutoCloseable {
                 : satisfies(session.person.roles(), route.minimum()))) {
             return audited403(session, "role", route, "needs " + route.minimum());
         }
-        if (route.stepUp() && !sessions.stepUpFresh(session)) {
+        // with the simple sign-in there is no password-and-PIN step-up; a registered passkey guards these routes instead
+        if (route.stepUp() && !auth.pinless() && !sessions.stepUpFresh(session)) {
             if (refusalAudits.tryAcquire("stepup|" + session.person.id(), wall.instant())) {
                 audit.write("CONSOLE_REFUSED", session.person.id(), fields("session", session.tag(), "route", route.pattern(),
                         "why", "step-up not fresh"));
@@ -650,7 +651,7 @@ public final class ConsoleServer implements AutoCloseable {
                 && !route.pattern().startsWith("profile/") && !OPEN_WHILE_DUE.contains(route.pattern())) {
             return Reply.error(428, "change your password and PIN first");
         }
-        ConsoleRoutes.Gate gate = passkeyWindow != null && session != null && ConsoleRoutes.needsPasskey(session.person)
+        ConsoleRoutes.Gate gate = passkeyWindow != null && session != null && ConsoleRoutes.guarded(this, session.person)
                 ? ConsoleRoutes.gate(route.pattern(), route.stepUp()) : ConsoleRoutes.Gate.NONE;
         if (gate != ConsoleRoutes.Gate.NONE) {
             // a page left open refreshes itself in the background and cannot answer a prompt: it never uses up an entry

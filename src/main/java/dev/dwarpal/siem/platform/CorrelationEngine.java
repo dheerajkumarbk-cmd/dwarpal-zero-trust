@@ -459,7 +459,20 @@ public final class CorrelationEngine {
             Entry a = list.removeFirst();
             Entry b = list.removeFirst();
             list.addFirst(new Entry(b.atMillis(), b.sequence(), b.recordedAt(), b.value(),
-                    a.collected() && b.collected(), b.entities(), a.weight() + b.weight(), a.amount() + b.amount()));
+                    a.collected() && b.collected(), mergedEntities(a, b), a.weight() + b.weight(),
+                    a.amount() + b.amount()));
+        }
+
+        /**
+         * The entities of two entries folded into one. When either part is signed the result counts as signed, so it
+         * may carry only what a signed part named: an entity that only forgeable evidence named must never become
+         * the target of an action.
+         */
+        private static List<Entity> mergedEntities(Entry a, Entry b) {
+            if (a.collected() == b.collected()) {
+                return b.entities();
+            }
+            return a.collected() ? b.entities() : a.entities();
         }
 
         private void threshold(Key k, ChainedEvent c, long at) {
@@ -636,7 +649,11 @@ public final class CorrelationEngine {
                     entities.add(new Entity(kind.get(), keyValues.get(i)));
                 }
             }
+            boolean actionable = evidence.stream().anyMatch(x -> !x.collected());
             for (Entry x : evidence) {
+                if (actionable && x.collected()) {
+                    continue;   // an actionable alert names only what signed evidence named
+                }
                 for (Entity en : x.entities()) {
                     if (entities.size() < Alert.MAX_ENTITIES && en.kind() != Entity.Kind.RESOURCE) {
                         entities.add(en);
@@ -646,7 +663,6 @@ public final class CorrelationEngine {
             if (entities.isEmpty()) {
                 entities.add(new Entity(Entity.Kind.RESOURCE, "rule:" + rule.id()));
             }
-            boolean actionable = evidence.stream().anyMatch(x -> !x.collected());
             String key = keyValues.isEmpty() ? "" : " for " + rule.by().stream().collect(Collectors.joining(","))
                     + "=" + String.join(",", keyValues);
             String mitre = rule.techniques().stream().map(Technique::id).collect(Collectors.joining(","));

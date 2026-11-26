@@ -61,6 +61,12 @@ public record ResponseSettings(Duration maxDeny, int destructivePerHour, int des
                 10_000, 100);
     }
 
+    /** The same settings with another wait for the second analyst (1 minute to 24 hours). */
+    public ResponseSettings withSecondAnalystWindow(Duration window) {
+        return new ResponseSettings(maxDeny, destructivePerHour, destructivePerAnalyst, window, privilegedRoles,
+                protectedSubjects, sharedAddresses, maxCases, maxAlertsPerCase);
+    }
+
     public ResponseSettings withProtected(Set<String> subjects, Set<String> addresses) {
         return new ResponseSettings(maxDeny, destructivePerHour, destructivePerAnalyst, secondAnalystWindow,
                 privilegedRoles, subjects, addresses, maxCases, maxAlertsPerCase);

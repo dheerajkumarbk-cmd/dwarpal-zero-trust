@@ -213,7 +213,7 @@ through real collectors; private CA kept between runs; `LabSession` can reset to
 - login = password + security-key PIN; `__Host-` cookie; CSRF header; idle / absolute session limits; login throttle (growing wait);
   per-route role checks (module minimum hierarchical; built-in SOC routes stay analysts+leads only - admins are not analysts);
   step-up freshness 5 min for privileged writes; exact security headers + strict CSP; every action audited; signed one-call assertion when
-  acting for an analyst on the SOC API; event stream for live updates; weekly password/PIN rotation (7 days).
+  acting for an analyst on the SOC API; event stream for live updates; timed password/PIN change (7 days; a per-person switch, off by default).
 - Passkey gates: 15-min shared window (cases + entity + hunt), 5-min audit-explorer unlock, one-use entry for risky actions (response
   actions, report export, every step-up route). Passkey = real device (WebAuthn) or `--passkey typed` fallback.
 - Plugin shape: `ConsoleModule` (id, title, minimum role, routes, optional `hidden`), mounted at `/console/api/<id>/...`; host notifies, audits.

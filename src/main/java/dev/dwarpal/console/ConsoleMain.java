@@ -52,6 +52,9 @@ public final class ConsoleMain {
         run(args, System.out);
     }
 
+    /** People in the simulated company by default (--users changes it). */
+    static final int DEMO_USERS = 20;
+
     static void run(String[] args, PrintStream out) throws Exception {
         // bound how long a client may take to send its request head (JDK server, read once when it first loads)
         System.setProperty("sun.net.httpserver.maxReqTime", "30");
@@ -61,7 +64,9 @@ public final class ConsoleMain {
         String dbMode = "on";
         String trailMode = "on";
         String passkeyMode = "device";
-        LabConfig config = LabConfig.defaults(Path.of("lab"));
+        String simpleMode = "on";
+        // a small company is enough to show every scenario, and keeps the lists short enough to read
+        LabConfig config = LabConfig.defaults(Path.of("lab")).withUsers(DEMO_USERS);
         for (int i = 0; i < args.length; i += 2) {
             if (i + 1 >= args.length) {
                 throw new IllegalArgumentException("missing value for " + args[i]);
@@ -81,6 +86,7 @@ public final class ConsoleMain {
                 case "--db" -> dbMode = v;
                 case "--trail" -> trailMode = v;
                 case "--passkey" -> passkeyMode = v;
+                case "--simple" -> simpleMode = v;
                 default -> throw new IllegalArgumentException("unknown option " + args[i]);
             }
         }
@@ -152,6 +158,15 @@ public final class ConsoleMain {
             };
             out.println("Passkey: " + ("device".equals(passkeyMode) ? "the person's own device (Windows Hello, a phone or a security key); "
                     + "each person registers theirs on the Profile page." : "typed (fallback for a machine with no device passkey)."));
+            boolean simple = switch (simpleMode) {
+                case "on" -> true;
+                case "off" -> false;
+                default -> throw new IllegalArgumentException("--simple takes on or off");
+            };
+            auth.pinless(simple);
+            out.println(simple ? "Sign-in: simple (password only; a person who registers a passkey is asked for it on "
+                    + "confidential views and risky actions). Start with --simple off for password and PIN everywhere."
+                    : "Sign-in: password and security-key PIN, passkey for confidential views (--simple off).");
             ConsoleServer.Builder b = ConsoleServer.builder(lab, channel, new LabVerdictSigner(lab), auth, tls)
                     .passkeyStepUp(passkeys)
                     .settings(settings)
@@ -179,13 +194,13 @@ public final class ConsoleMain {
                 out.println("Console: " + server.url() + "   (loopback only)");
                 out.println("Your browser must trust the lab's certificate authority: "
                         + config.dir().resolve("pki").resolve("ca.pem").toAbsolutePath());
-                out.println("Demo logins (password and security-key PIN), kept in "
+                out.println("Demo logins (" + (simple ? "password" : "password and security-key PIN") + "), kept in "
                         + config.dir().resolve("console").resolve("people.txt").toAbsolutePath() + ":");
                 for (ConsoleAuth.Enrolment e : people) {
                     out.println(auth.hasOwnSecrets(e.person().id())
-                            ? "  " + e.person().id() + "  " + e.person().roles() + "  has chosen their own password and PIN"
-                            : "  " + e.person().id() + "  " + e.person().roles() + "  password " + e.password() + "  PIN "
-                            + e.pin());
+                            ? "  " + e.person().id() + "  " + e.person().roles() + "  has chosen their own password"
+                            : "  " + e.person().id() + "  " + e.person().roles() + "  password " + e.password()
+                            + (simple ? "" : "  PIN " + e.pin()));
                 }
                 out.println("Scenario speed " + config.speed() + "x. Stop with Ctrl+C.");
                 Thread main = Thread.currentThread();

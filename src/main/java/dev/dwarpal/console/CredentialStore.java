@@ -26,37 +26,48 @@ import java.util.Map;
 final class CredentialStore {
 
     private static final String SEP = "\\|";
-    private static final int FIELDS = 11;
+    private static final int FIELDS = 12;
+    /** The format before the weekly-change switch existed: 11 fields, and the switch was off. */
+    private static final int FIELDS_BEFORE_SWITCH = 11;
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    /** One person's state. Empty text means "not changed yet" or "not set". */
+    /**
+     * One person's state. Empty text means "not changed yet" or "not set". {@code rotates} is the person's own switch for the
+     * timed change of password and PIN; it is off until they turn it on.
+     */
     record Entry(int passwordIterations, String passwordSalt, String passwordHash, Instant passwordChanged, String pinSalt,
-                 String pinHash, Instant pinChanged, String passkeySalt, String passkeyHash, List<String> codes) {
+                 String pinHash, Instant pinChanged, String passkeySalt, String passkeyHash, List<String> codes,
+                 boolean rotates) {
         Entry {
             codes = List.copyOf(codes);
         }
 
         static Entry fresh(Instant now) {
-            return new Entry(0, "", "", now, "", "", now, "", "", List.of());
+            return new Entry(0, "", "", now, "", "", now, "", "", List.of(), false);
         }
 
         Entry password(int iterations, String salt, String hash, Instant at) {
-            return new Entry(iterations, salt, hash, at, pinSalt, pinHash, pinChanged, passkeySalt, passkeyHash, codes);
+            return new Entry(iterations, salt, hash, at, pinSalt, pinHash, pinChanged, passkeySalt, passkeyHash, codes, rotates);
         }
 
         Entry pin(String salt, String hash, Instant at) {
             return new Entry(passwordIterations, passwordSalt, passwordHash, passwordChanged, salt, hash, at, passkeySalt,
-                    passkeyHash, codes);
+                    passkeyHash, codes, rotates);
         }
 
         Entry passkey(String salt, String hash) {
             return new Entry(passwordIterations, passwordSalt, passwordHash, passwordChanged, pinSalt, pinHash, pinChanged,
-                    salt, hash, codes);
+                    salt, hash, codes, rotates);
         }
 
         Entry backupCodes(List<String> list) {
             return new Entry(passwordIterations, passwordSalt, passwordHash, passwordChanged, pinSalt, pinHash, pinChanged,
-                    passkeySalt, passkeyHash, list);
+                    passkeySalt, passkeyHash, list, rotates);
+        }
+
+        Entry rotating(boolean on) {
+            return new Entry(passwordIterations, passwordSalt, passwordHash, passwordChanged, pinSalt, pinHash, pinChanged,
+                    passkeySalt, passkeyHash, codes, on);
         }
 
         boolean hasOwnSecrets() {
@@ -82,12 +93,12 @@ final class CredentialStore {
                 continue;
             }
             String[] f = line.split(SEP, -1);
-            if (f.length != FIELDS) {
+            if (f.length != FIELDS && f.length != FIELDS_BEFORE_SWITCH) {
                 throw new IllegalArgumentException("credentials file line " + n + " is invalid");
             }
             List<String> codes = f[10].isEmpty() ? List.of() : Arrays.asList(f[10].split(","));
             out.put(f[0], new Entry(Integer.parseInt(f[1]), f[2], f[3], Instant.parse(f[4]), f[5], f[6], Instant.parse(f[7]),
-                    f[8], f[9], codes));
+                    f[8], f[9], codes, f.length == FIELDS && f[11].equals("on")));
         }
         return out;
     }
@@ -104,7 +115,7 @@ final class CredentialStore {
             Entry x = e.getValue();
             sb.append(String.join("|", e.getKey(), Integer.toString(x.passwordIterations()), x.passwordSalt(), x.passwordHash(),
                     x.passwordChanged().toString(), x.pinSalt(), x.pinHash(), x.pinChanged().toString(), x.passkeySalt(),
-                    x.passkeyHash(), String.join(",", x.codes()))).append('\n');
+                    x.passkeyHash(), String.join(",", x.codes()), x.rotates() ? "on" : "off")).append('\n');
         });
         Path temp = file.resolveSibling(file.getFileName() + ".new");
         Files.writeString(temp, sb.toString(), StandardCharsets.UTF_8);

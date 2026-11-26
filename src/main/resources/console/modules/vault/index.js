@@ -119,15 +119,18 @@ function view(root, shell) {
     clear(box);
     const slot = el('div', { class: 'vt-shown', 'aria-live': 'polite' });
     const pw = el('input', { type: 'password', id: 'vt-own-pw', maxlength: 128, autocomplete: 'off', 'aria-label': 'your password' });
-    const pin = el('input', { type: 'password', id: 'vt-own-pin', maxlength: 64, autocomplete: 'off', 'aria-label': 'your PIN' });
-    box.append(el('p', { class: 'vt-note' }, 'Your own password and security PIN, kept sealed. Only you can read them, and only here. '
+    // with the simple sign-in there is no PIN to keep: the entry says so instead
+    const simple = !!(shell.me && shell.me.simple);
+    const pin = simple ? { value: 'not used (simple sign-in)' }
+      : el('input', { type: 'password', id: 'vt-own-pin', maxlength: 64, autocomplete: 'off', 'aria-label': 'your PIN' });
+    box.append(el('p', { class: 'vt-note' }, (simple ? 'Your own password, kept sealed.' : 'Your own password and security PIN, kept sealed.') + ' Only you can read them, and only here. '
       + (s.saved ? 'Last saved ' + when(s.savedAt) + '.' : 'Nothing is kept yet.')),
     el('div', { class: 'vt-row' }, why), slot,
-    el('div', { class: 'vt-row' }, el('label', { for: 'vt-own-pw' }, 'Password'), pw, el('label', { for: 'vt-own-pin' }, 'PIN'), pin,
+    el('div', { class: 'vt-row' }, el('label', { for: 'vt-own-pw' }, 'Password'), pw, simple ? null : el('label', { for: 'vt-own-pin' }, 'PIN'), simple ? null : pin,
       button('Save', async () => {
         const x = await privileged('own/save', { password: pw.value, pin: pin.value });
         pw.value = '';
-        pin.value = '';
+        if (!simple) pin.value = '';
         if (x) own(box).then(() => say('Saved.'));
       }),
       s.saved ? button('Reveal', async () => {

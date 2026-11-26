@@ -81,7 +81,8 @@ public final class LabModule implements ConsoleModule {
     @Override
     public void routes(Routes routes) {
         routes.get("scenarios", Role.ANALYST, ModuleKit.guard(Role.ANALYST, (r, p) ->
-                ModuleKit.json(Map.of("scenarios", ScenarioCatalog.all()))));
+                ModuleKit.json(Map.of("scenarios", ScenarioCatalog.all().stream()
+                        .filter(x -> SHOWN.contains(x.id())).toList()))));
         routes.post("launch/{}", Role.ANALYST, false, ModuleKit.guard(Role.ANALYST, this::launch));
         routes.get("launches", Role.ANALYST, ModuleKit.guard(Role.ANALYST, (r, p) ->
                 ModuleKit.json(Map.of("launches", session.scenarios().journal()))));
@@ -107,6 +108,13 @@ public final class LabModule implements ConsoleModule {
         routes.post("sandbox/playbook", Role.ANALYST, false, ModuleKit.guard(Role.ANALYST, this::sandboxPlaybook));
         routes.get("export", Role.LEAD, ModuleKit.guard(Role.LEAD, this::export));
     }
+
+    /**
+     * The attacks the page offers: one stopped at the gate (A1), one the gate cannot stop and the SOC catches on signed
+     * evidence (A6), and one only two sources together can see (A8). The rest of the catalogue stays for the tests and the
+     * API, so a run can still be repeated by its id.
+     */
+    static final java.util.List<String> SHOWN = java.util.List.of("A1", "A6", "A8");
 
     // ---- handlers ---------------------------------------------------------------------------------------
 

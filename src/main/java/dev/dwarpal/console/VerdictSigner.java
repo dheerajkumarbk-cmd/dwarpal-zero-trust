@@ -17,4 +17,9 @@ public interface VerdictSigner {
 
     /** The text the page shows next to a signed verdict: who held the key. */
     String notice();
+
+    /** Whether this person holds a key to sign verdicts with (pages hide the decide buttons from people who do not). */
+    default boolean canSign(String analystId) {
+        return true;
+    }
 }

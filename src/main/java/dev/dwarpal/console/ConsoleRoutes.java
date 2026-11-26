@@ -88,6 +88,7 @@ final class ConsoleRoutes {
         s.route("POST", "profile/passkey", Kind.WRITE, null, false, c -> setPasskey(s, c));
         s.route("POST", "profile/passkey/begin", Kind.WRITE, null, false, c -> beginPasskey(s, c));
         s.route("POST", "profile/backup-codes", Kind.WRITE, null, false, c -> backupCodes(s, c));
+        s.route("POST", "profile/rotation", Kind.WRITE, null, false, c -> setRotation(s, c));
         // ---- identity, modules, lab, stream
         s.route("GET", "me", Kind.READ, null, false, c -> me(s, c));
         s.route("GET", "me/activity", Kind.READ, null, false, c -> activity(s, c));
@@ -130,7 +131,9 @@ final class ConsoleRoutes {
         return switch (b.status()) {
             case OK -> Reply.ok(JsonValue.object().put("loginId", b.loginId())
                     .put("expiresInSeconds", JsonValue.num(b.validFor().toSeconds()))
-                    .put("secondFactor", JsonValue.object().put("kind", "security-key-pin")
+                    .put("secondFactor", s.auth.pinless()
+                            ? JsonValue.object().put("kind", "none").put("prompt", "").build()
+                            : JsonValue.object().put("kind", "security-key-pin")
                             .put("prompt", "Enter the PIN of your security key").build()).build());
             case LOCKED -> {
                 loginFailed(s, user, c, "locked");
@@ -222,9 +225,12 @@ final class ConsoleRoutes {
         return Reply.ok(JsonValue.object().put("person", person(c.person()))
                 .put("passwordChanged", t.passwordChanged().toString()).put("pinChanged", t.pinChanged().toString())
                 .put("changeBy", t.changeBy().toString()).put("changeDue", JsonValue.bool(t.due()))
-                .put("rotationDays", JsonValue.num(t.rotationDays())).put("passkeySet", JsonValue.bool(s.passkeys.isSet(c.person().id()).orElse(t.passkeySet())))
+                .put("rotationDays", JsonValue.num(t.rotationDays())).put("rotates", JsonValue.bool(t.rotates()))
+                .put("passkeySet", JsonValue.bool(s.passkeys.isSet(c.person().id()).orElse(t.passkeySet())))
                 .put("passkeyKind", s.passkeys.kind())
                 .put("passkeyNeeded", JsonValue.bool(needsPasskey(c.person())))
+                .put("passkeyGuards", JsonValue.bool(guarded(s, c.person())))
+                .put("simple", JsonValue.bool(s.auth.pinless()))
                 .put("passkeyLock", JsonValue.bool(s.passkeyWindow != null))
                 .put("unlocked", JsonValue.bool(s.sessions.unlocked(c.session)))
                 .put("unlockedSeconds", JsonValue.num(s.sessions.unlockedSeconds(c.session)))
@@ -269,9 +275,32 @@ final class ConsoleRoutes {
                 f.text("newPin", 64), c.source), "PIN", true);
     }
 
+    /** The person's own switch for the timed change of password and PIN ("on" or "off"; off until they turn it on). */
+    private static Reply setRotation(ConsoleServer s, Ctx c) {
+        Ctx.Fields f = c.fields(Set.of("password", "pin", "state"));
+        String state = f.text("state", 3);
+        if (!state.equals("on") && !state.equals("off")) {
+            return Reply.error(400, "invalid request");
+        }
+        return changed(s, c, s.auth.setRotation(c.person().id(), f.text("password", 1024), f.text("pin", 64),
+                state.equals("on"), c.source), "timed change setting", false);
+    }
+
     /** Only people whose role opens confidential views have anything for a passkey to protect. */
     static boolean needsPasskey(ConsoleAuth.Person p) {
         return ConsoleServer.satisfiesModule(p.roles(), Role.ANALYST);
+    }
+
+    /**
+     * Whether the passkey guards this person's confidential views and risky actions now. Normally every analyst; with
+     * the simple sign-in (PIN switched off) only an analyst who has registered a passkey, so the console is open by
+     * default and a registered passkey adds the check back.
+     */
+    static boolean guarded(ConsoleServer s, ConsoleAuth.Person p) {
+        if (!needsPasskey(p)) {
+            return false;
+        }
+        return !s.auth.pinless() || s.passkeys.isSet(p.id()).orElse(s.auth.standing(p.id()).passkeySet());
     }
 
     private static Reply setPasskey(ConsoleServer s, Ctx c) {
@@ -388,7 +417,8 @@ final class ConsoleRoutes {
         }
         String id = c.person().id();
         ConsoleAuth.Authenticated byPin = s.auth.checkPin(id, pin, c.source);
-        ConsoleAuth.Authenticated byKey = s.passkeys.verify(id, passkey, c.source);
+        // with the simple sign-in, a lead who has not registered a passkey gives only the reason
+        ConsoleAuth.Authenticated byKey = guarded(s, c.person()) ? s.passkeys.verify(id, passkey, c.source) : byPin;
         if (byPin.status() != ConsoleAuth.Status.OK || byKey.status() != ConsoleAuth.Status.OK) {
             s.audit.write("ELEVATION_FAILED", id, ConsoleServer.fields("session", c.session.tag()));
             long wait = Math.max(byPin.retryAfterSeconds(), byKey.retryAfterSeconds());
@@ -460,7 +490,7 @@ final class ConsoleRoutes {
         String user = f.text("user", 128);
         ConsoleAuth.Recovering r = s.auth.checkBackupCode(user, f.text("code", 64), c.source);
         return switch (r.status()) {
-            case OK -> Reply.ok(JsonValue.object().put("ticket", r.ticket())
+            case OK -> Reply.ok(JsonValue.object().put("ticket", r.ticket()).put("pinNeeded", JsonValue.bool(!s.auth.pinless()))
                     .put("expiresInSeconds", JsonValue.num(ConsoleAuth.RECOVERY_VALID.toSeconds())).build());
             case LOCKED -> {
                 loginFailed(s, user, c, "backup code locked");
@@ -550,14 +580,16 @@ final class ConsoleRoutes {
                 .put("changeDue", JsonValue.bool(s.auth.changeDue(x.person.id())))
                 .put("passkeySet", JsonValue.bool(s.passkeys.isSet(x.person.id()).orElse(s.auth.standing(x.person.id()).passkeySet())))
                 .put("passkeyKind", s.passkeys.kind())
-                .put("passkeyNeeded", JsonValue.bool(needsPasskey(x.person)))
+                .put("passkeyNeeded", JsonValue.bool(guarded(s, x.person)))
+                .put("simple", JsonValue.bool(s.auth.pinless()))
                 .put("unlocked", JsonValue.bool(s.sessions.unlocked(x)))
                 .put("unlockedSeconds", JsonValue.num(s.sessions.unlockedSeconds(x)))
                 .put("auditSeconds", JsonValue.num(s.sessions.auditSeconds(x)))
                 .put("notices", JsonValue.num(s.notices.unread(x.person.id())))
                 .put("elevationAllowed", JsonValue.bool(ConsoleServer.satisfiesModule(x.person.roles(), Role.LEAD)))
                 .put("elevation", elevationJson(s, x))
-                .put("signing", JsonValue.object().put("notice", s.signer.notice()).build());
+                .put("signing", JsonValue.object().put("notice", s.signer.notice())
+                        .put("canSign", JsonValue.bool(s.signer.canSign(x.person.id()))).build());
         return Reply.ok(b.build());
     }
 
@@ -643,7 +675,12 @@ final class ConsoleRoutes {
 
     private static Reply assign(ConsoleServer s, Ctx c) {
         String assignee = ConsoleIds.plain(c.fields(Set.of("assignee")).text("assignee", 128));
-        return soc(s, c, x -> x.assign(c.params.get(0), assignee), "assignee " + assignee);
+        Reply r = soc(s, c, x -> x.assign(c.params.get(0), assignee), "assignee " + assignee);
+        if (r.status() == 200 && !assignee.equals(c.person().id())) {
+            s.notices.post(assignee, c.person().display() + " gave you case " + c.params.get(0)
+                    + ". It is yours now: open Cases to work on it.");
+        }
+        return r;
     }
 
     private static Reply search(ConsoleServer s, Ctx c, boolean counts) {
@@ -676,6 +713,16 @@ final class ConsoleRoutes {
         int status = PASS.contains(r.status()) ? r.status() : 503;
         JsonValue signature = JsonValue.object().put("signedBy", c.person().id()).put("keyId", v.get().proof().keyId())
                 .put("signedAt", v.get().proof().signedAt().toString()).put("notice", s.signer.notice()).build();
+        if (r.status() == 200 && r.body().contains("AWAITING_SECOND_ANALYST")) {
+            // the people who can give the second signature hear about it, so the case does not wait unseen
+            for (dev.dwarpal.soar.Analyst a : dev.dwarpal.lab.LabWorld.ANALYSTS) {
+                if (!a.id().equals(c.person().id()) && s.signer.canSign(a.id())) {
+                    s.notices.post(a.id(), c.person().display() + " signed alert " + alertId + " as " + outcome.name()
+                            .toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ". It needs a second analyst: open "
+                            + "the case and press Confirm.");
+                }
+            }
+        }
         String body = "{\"socStatus\":" + r.status() + ",\"result\":" + r.body() + ",\"signature\":"
                 + JsonWriter.write(signature) + "}";
         return Reply.rawJson(status, body).audited("alert " + alertId + " " + outcome + " -> SOC " + r.status() + ", key "

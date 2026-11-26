@@ -22,3 +22,7 @@
 .lab-out { margin-bottom: 16px; }
 .lab-sandbox select { margin-bottom: 8px; }
 .lab-journal th, .lab-result th, .lab-sandbox th { background: var(--bg2); }
+.lab-alert { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
+.lab-alert p { margin: 0 0 4px; }
+.module-root details { margin: 24px 0; }
+.module-root summary { cursor: pointer; color: var(--muted); }
