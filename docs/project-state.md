@@ -4,7 +4,7 @@
 |---|---|
 | Document | Project state and progress log |
 | State as of | 2026-11-06 (Layer 6 integrated on a local branch, not yet pushed; Layer 5.2 is on GitHub) |
-| Repository | https://github.com/dheerajkumarbk-cmd/Zero-Trust-access-engine (public) |
+| Repository | https://github.com/dheerajkumarbk-cmd/dwarpal-zero-trust (public) |
 | Platform | Java 25 LTS (Temurin 25.0.5), Maven 3.9, no Docker, runs on an 8 GB laptop |
 | Size | 318 main classes (43,688 lines), 163 test files (31,043 lines), 1174 tests |
 | Layers complete | Layer 1 (core decision engine), Layer 2 (behavioural risk scorers), Layer 3 (Policy Administrator: A sessions, B privileged access), Layer 4 (enforcement points: engine API, ZTNA gateway, web gateway, SaaS data guard), Layer 5 (SOC loop: first round, encrypted audit store and detection, case and response loop, analytics; second round, the SOC platform: SIEM platform, UEBA and prioritisation, SOAR with device isolation, SOC API) |
