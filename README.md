@@ -57,6 +57,8 @@ who register one. `--simple off` asks for a password and a security-key PIN ever
 | Lab and attack scenarios | [`lab/`](src/main/java/dev/dwarpal/lab), [`lab/scenarios/ScenarioCatalog.java`](src/main/java/dev/dwarpal/lab/scenarios/ScenarioCatalog.java) |
 | Console's directory database | [`directory/`](src/main/java/dev/dwarpal/directory), [`db/migrations/`](src/main/resources/db/migrations) |
 | DBMS course project | [`db/iga/`](db/iga) and [`docs/dbms/`](docs/dbms) (see below) |
+| All documents | [`docs/README.md`](docs/README.md) (an index of every report and guide) |
+| Presentation | [`docs/presentation/`](docs/presentation) (the slide deck) |
 
 ## The DBMS project: identity and access governance
 
