@@ -17,7 +17,7 @@
         <!-- Reproducible builds: fixed timestamps in the jar, so anyone can rebuild and compare hashes. -->
         <project.build.outputTimestamp>2026-11-02T00:00:00Z</project.build.outputTimestamp>
         <snakeyaml.version>2.7</snakeyaml.version>
-        <postgresql.version>42.7.14</postgresql.version>
+        <postgresql.version>42.7.15</postgresql.version>
         <junit.version>5.14.4</junit.version>
         <jacoco.version>0.8.16</jacoco.version>
         <spotbugs.plugin.version>4.10.5.0</spotbugs.plugin.version>
